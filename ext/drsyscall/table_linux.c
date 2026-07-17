@@ -45,67 +45,67 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(57,2,2,-1),0},"fork", OK, RLONG, 0,},
     {{PACKNUM(0,3,3,SYS_read),0},"read", OK, RLONG, 3,
      {
-         {1, -2, W},
+         {1, -2, W, .arg_name = "buf"},
          {1, RET, W},
      }
     },
     {{PACKNUM(1,4,4,SYS_write),0},"write", OK, RLONG, 3,
      {
-         {1, -2, R},
+         {1, -2, R, .arg_name = "buf"},
      }
     },
     {{PACKNUM(2,5,5,-1),0},"open", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "filename"},
      }
     }, /*special-cased: 3rd arg not always required*/
     {{PACKNUM(3,6,6,SYS_close),0},"close", OK, RLONG, 1,},
     {{PACKNUM(-1,7,7,-1),0},"waitpid", OK, RLONG, 3,
      {
-         {1, sizeof(int), W},
+         {1, sizeof(int), W, .arg_name = "stat_addr"},
      }
     },
     {{PACKNUM(85,8,8,-1),0},"creat", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "pathname"},
      }
     },
     {{PACKNUM(86,9,9,-1),0},"link", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
-         {1,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "oldname"},
+         {1,0, R|CT, CSTRING, .arg_name = "newname"},
      }
     },
     {{PACKNUM(87,10,10,-1),0},"unlink", OK, RLONG, 1,
      {
-         {0,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "pathname"},
      }
     },
     {{PACKNUM(59,11,11,SYS_execve),0},"execve", OK, RLONG, 3,
      {
-         {0, 0, R|CT, CSTRING},
-         {1, sizeof(char **), R|CT, DRSYS_TYPE_CSTRARRAY},
-         {2, sizeof(char **), R|CT, DRSYS_TYPE_CSTRARRAY},
+         {0, 0, R|CT, CSTRING, .arg_name = "filename"},
+         {1, sizeof(char **), R|CT, DRSYS_TYPE_CSTRARRAY, .arg_name = "argv"},
+         {2, sizeof(char **), R|CT, DRSYS_TYPE_CSTRARRAY, .arg_name = "envp"},
      }
     },
     {{PACKNUM(80,12,12,SYS_chdir),0},"chdir", OK, RLONG, 1,
      {
-         {0,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "filename"},
      }
     },
     {{PACKNUM(201,13,13,-1),0},"time", OK, RLONG, 1,
      {
-         {0, sizeof(time_t), W},
+         {0, sizeof(time_t), W, .arg_name = "tloc"},
      }
     },
     {{PACKNUM(133,14,14,-1),0},"mknod", OK, RLONG, 3,
      {
-         {0,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "filename"},
      }
     },
     {{PACKNUM(90,15,15,-1),0},"chmod", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "filename"},
      }
     },
     {{PACKNUM(-1,16,16,-1),0},"lchown16", OK, RLONG, 3,
@@ -124,17 +124,18 @@ syscall_info_t syscall_info[] = {
 #endif
     {{PACKNUM(4,-1,-1,-1),0},"stat", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
-         {1, sizeof(struct stat), W},
+         {0,0, R|CT, CSTRING, .arg_name = "filename"},
+         {1, sizeof(struct stat), W, .arg_name = "statbuf"},
      }
     },
     {{PACKNUM(8,19,19,SYS_lseek),0},"lseek", OK, RLONG, 3,},
     {{PACKNUM(39,20,20,SYS_getpid),0},"getpid", OK, RLONG, 0,},
     {{PACKNUM(165,21,21,SYS_mount),0},"mount", OK, RLONG, 5,
      {
-         {0,0, R|CT, CSTRING},
-         {1,0, R|CT, CSTRING},
-         {2,0, R|CT, CSTRING},/*XXX: 4 varies: ignore for now*/
+         {0,0, R|CT, CSTRING, .arg_name = "dev_name"},
+         {1,0, R|CT, CSTRING, .arg_name = "dir_name"},
+         {2,0, R|CT, CSTRING, .arg_name = "type"},
+         /*XXX: 4 varies: ignore for now*/
      }
     },
     {{PACKNUM(-1,22,22,-1),0},"umount", OK, RLONG, 1,
@@ -160,21 +161,21 @@ syscall_info_t syscall_info[] = {
 #endif
     {{PACKNUM(5,-1,-1,SYS_fstat),0},"fstat", OK, RLONG, 2,
      {
-         {1, sizeof(struct stat), W},
+         {1, sizeof(struct stat), W, .arg_name = "statbuf"},
      }
     },
     {{PACKNUM(34,29,29,-1),0},"pause", OK, RLONG, 0,},
     {{PACKNUM(132,30,30,-1),0},"utime", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
-         {1, sizeof(struct utimbuf), R},
+         {0,0, R|CT, CSTRING, .arg_name = "filename"},
+         {1, sizeof(struct utimbuf), R, .arg_name = "times"},
      }
     },
     {{PACKNUM(-1,31,31,-1),0},"ni_syscall", OK, RLONG, 0,},
     {{PACKNUM(-1,32,32,-1),0},"ni_syscall", OK, RLONG, 0,},
     {{PACKNUM(21,33,33,-1),0},"access", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "filename"},
      }
     },
     {{PACKNUM(-1,34,34,-1),0},"nice", OK, RLONG, 1,},
@@ -183,29 +184,29 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(62,37,37,SYS_kill),0},"kill", OK, RLONG, 2,},
     {{PACKNUM(82,38,38,-1),0},"rename", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
-         {1,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "oldname"},
+         {1,0, R|CT, CSTRING, .arg_name = "newname"},
      }
     },
     {{PACKNUM(83,39,39,-1),0},"mkdir", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "pathname"},
      }
     },
     {{PACKNUM(84,40,40,-1),0},"rmdir", OK, RLONG, 1,
      {
-         {0,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "pathname"},
      }
     },
     {{PACKNUM(32,41,41,SYS_dup),0},"dup", OK, RLONG, 1,},
     {{PACKNUM(22,42,42,-1),0},"pipe", OK, RLONG, 1,
      {
-         {0,2*sizeof(int), W},
+         {0,2*sizeof(int), W, .arg_name = "filedes"},
      }
     },
     {{PACKNUM(100,43,43,SYS_times),0},"times", OK, RLONG, 1,
      {
-         {0, sizeof(struct tms), W},
+         {0, sizeof(struct tms), W, .arg_name = "tbuf"},
      }
     },
     {{PACKNUM(-1,44,44,-1),0},"ni_syscall", OK, RLONG, 0,},
@@ -217,7 +218,7 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(-1,50,50,-1),0},"getegid16", OK, RLONG, 0,},
     {{PACKNUM(163,51,51,SYS_acct),0},"acct", OK, RLONG, 1,
      {
-         {0,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "name"},
      }
     },
     {{PACKNUM(-1,52,52,SYS_umount2),0},"umount2", OK, RLONG, 2,
@@ -228,7 +229,7 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(-1,53,53,-1),0},"ni_syscall", OK, RLONG, 0,},
     {{PACKNUM(16,54,54,SYS_ioctl),0},"ioctl", OK|SYSINFO_SECONDARY_TABLE, RLONG, 3,
      {
-         {1,}  /* ioctl request number */
+         {1, .arg_name = "cmd"}  /* ioctl request number */
      }, (drsys_sysnum_t*)syscall_ioctl_info
     },
     {{PACKNUM(72,55,55,SYS_fcntl),0},"fcntl", OK, RLONG, 2,
@@ -241,7 +242,7 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(95,60,60,SYS_umask),0},"umask", OK, RLONG, 1,},
     {{PACKNUM(161,61,61,SYS_chroot),0},"chroot", OK, RLONG, 1,
      {
-         {0,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "filename"},
      }
     },
 #ifdef ANDROID
@@ -250,7 +251,7 @@ syscall_info_t syscall_info[] = {
 #else
     {{PACKNUM(136,62,62,-1),0},"ustat", OK, RLONG, 2,
      {
-         {1, sizeof(struct ustat), W},
+         {1, sizeof(struct ustat), W, .arg_name = "ubuf"},
      }
     },
 #endif
@@ -271,12 +272,12 @@ syscall_info_t syscall_info[] = {
       /*XXX type: {{0, sizeof(old_sigset_t), W},}*/},
     {{PACKNUM(170,74,74,SYS_sethostname),0},"sethostname", OK, RLONG, 2,
      {
-         {0, -1, R},
+         {0, -1, R, .arg_name = "name"},
      }
     },
     {{PACKNUM(160,75,75,SYS_setrlimit),0},"setrlimit", OK, RLONG, 2,
      {
-         {1, sizeof(struct rlimit), R},
+         {1, sizeof(struct rlimit), R, .arg_name = "rlim"},
      }
     },
     {{PACKNUM(-1,76,76,-1),0},"old_getrlimit", OK, RLONG, 2,
@@ -286,19 +287,19 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(98,77,77,SYS_getrusage),0},"getrusage", OK, RLONG, 2,
      {
-         {1, sizeof(struct rusage), W},
+         {1, sizeof(struct rusage), W, .arg_name = "ru"},
      }
     },
     {{PACKNUM(96,78,78,SYS_gettimeofday),0},"gettimeofday", OK, RLONG, 2,
      {
-         {0, sizeof(struct timeval), W},
-         {1, sizeof(struct timezone), W},
+         {0, sizeof(struct timeval), W, .arg_name = "tv"},
+         {1, sizeof(struct timezone), W, .arg_name = "tz"},
      }
     },
     {{PACKNUM(164,79,79,SYS_settimeofday),0},"settimeofday", OK, RLONG, 2,
      {
-         {0, sizeof(struct timeval), R},
-         {1, sizeof(struct timezone), R},
+         {0, sizeof(struct timeval), R, .arg_name = "tv"},
+         {1, sizeof(struct timezone), R, .arg_name = "tz"},
      }
     },
     {{PACKNUM(-1,80,80,-1),0},"getgroups16", OK, RLONG, 2,
@@ -312,8 +313,8 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(-1,82,82,-1),0},"old_select", OK, RLONG, /*XXX*/},
     {{PACKNUM(88,83,83,-1),0},"symlink", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
-         {1,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "oldname"},
+         {1,0, R|CT, CSTRING, .arg_name = "newname"},
      }
     },
 #if !defined(SYS) && !defined(AARCH64)
@@ -326,25 +327,25 @@ syscall_info_t syscall_info[] = {
 #endif
     {{PACKNUM(6,-1,-1,-1),0},"lstat", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
-         {1, sizeof(struct stat), W},
+         {0,0, R|CT, CSTRING, .arg_name = "filename"},
+         {1, sizeof(struct stat), W, .arg_name = "statbuf"},
      }
     },
     {{PACKNUM(89,85,85,-1),0},"readlink", OK, RLONG, 3,
      {
-         {0,0, R|CT, CSTRING},
-         {1, -2, W},
+         {0,0, R|CT, CSTRING, .arg_name = "path"},
+         {1, -2, W, .arg_name = "buf"},
          {1, RET, W},
      }
     },
     {{PACKNUM(134,86,86,-1),0},"uselib", OK, RLONG, 1,
      {
-         {0,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "library"},
      }
     },
     {{PACKNUM(167,87,87,SYS_swapon),0},"swapon", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "specialfile"},
      }
     },
     {{PACKNUM(169,88,88,SYS_reboot),0},"reboot", OK, RLONG, 4,
@@ -358,7 +359,7 @@ syscall_info_t syscall_info[] = {
     /* XXX i#822: for framework w/ inlined types we'll need separate x64 entries */
     {{PACKNUM(76,92,92,SYS_truncate),0},"truncate", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "path"},
      }
     },
     /* XXX i#822: for framework w/ inlined types we'll need separate x64 entries */
@@ -370,13 +371,13 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(-1,98,98,-1),0},"ni_syscall", OK, RLONG, 0,},
     {{PACKNUM(137,99,99,SYS_statfs),0},"statfs", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
-         {1, sizeof(struct statfs), W},
+         {0,0, R|CT, CSTRING, .arg_name = "pathname"},
+         {1, sizeof(struct statfs), W, .arg_name = "buf"},
      }
     },
     {{PACKNUM(138,100,100,SYS_fstatfs),0},"fstatfs", OK, RLONG, 2,
      {
-         {1, sizeof(struct statfs), W},
+         {1, sizeof(struct statfs), W, .arg_name = "buf"},
      }
     },
     {{PACKNUM(173,101,101,-1),0},"ioperm", OK, RLONG, 3,},
@@ -385,18 +386,18 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(103,103,103,SYS_syslog),0},"syslog", OK, RLONG, 3,
      {
-         {1, -2, W},
+         {1, -2, W, .arg_name = "buf"},
      }
     },
     {{PACKNUM(38,104,104,SYS_setitimer),0},"setitimer", OK, RLONG, 3,
      {
-         {1, sizeof(struct itimerval), R},
-         {2, sizeof(struct itimerval), W},
+         {1, sizeof(struct itimerval), R, .arg_name = "value"},
+         {2, sizeof(struct itimerval), W, .arg_name = "ovalue"},
      }
     },
     {{PACKNUM(36,105,105,SYS_getitimer),0},"getitimer", OK, RLONG, 2,
      {
-         {1, sizeof(struct itimerval), W},
+         {1, sizeof(struct itimerval), W, .arg_name = "value"},
      }
     },
     {{PACKNUM(-1,106,106,-1),0},"newstat", OK, RLONG, 2,
@@ -418,7 +419,7 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(63,109,109,SYS_uname),0},"uname", OK, RLONG, 1,
      {
-         {0, sizeof(struct utsname), W},
+         {0, sizeof(struct utsname), W, .arg_name = "name"},
      }
     },
     {{PACKNUM(172,110,110,-1),0},"iopl", OK, RLONG, 1,},
@@ -429,18 +430,18 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(61,114,114,SYS_wait4),0},"wait4", OK, RLONG, 4,
      {
-         {1, sizeof(int), W},
-         {3, sizeof(struct rusage), W},
+         {1, sizeof(int), W, .arg_name = "stat_addr"},
+         {3, sizeof(struct rusage), W, .arg_name = "ru"},
      }
     },
     {{PACKNUM(168,115,115,SYS_swapoff),0},"swapoff", OK, RLONG, 1,
      {
-         {0,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "specialfile"},
      }
     },
     {{PACKNUM(99,116,116,SYS_sysinfo),0},"sysinfo", OK, RLONG, 1,
      {
-         {0, sizeof(struct sysinfo), W},
+         {0, sizeof(struct sysinfo), W, .arg_name = "info"},
      }
     },
     {{PACKNUM(-1,117,117,-1),0},"ipc", OK, RLONG, 1, /* special-cased below */ },
@@ -450,7 +451,7 @@ syscall_info_t syscall_info[] = {
       /* 3 params added in later kernels special-cased */},
     {{PACKNUM(171,121,121,SYS_setdomainname),0},"setdomainname", OK, RLONG, 2,
      {
-         {0, -1, R},
+         {0, -1, R, .arg_name = "name"},
      }
     },
     {{PACKNUM(-1,122,122,-1),0},"newuname", OK, RLONG, 1,
@@ -463,7 +464,7 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(159,124,124,SYS_adjtimex),0},"adjtimex", OK, RLONG, 1,
      {
-         {0, sizeof(struct timex), R},
+         {0, sizeof(struct timex), R, .arg_name = "txc_p"},
      }
     },
     {{PACKNUM(10,125,125,SYS_mprotect),0},"mprotect", OK, RLONG, 3,},
@@ -473,19 +474,19 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(-1,127,127,-1),0},"ni_syscall", OK, RLONG, 0,},
     {{PACKNUM(175,128,128,SYS_init_module),0},"init_module", OK, RLONG, 3,
      {
-         {0, -1, R},
-         {2,0, R|CT, CSTRING},
+         {0, -1, R, .arg_name = "umod"},
+         {2,0, R|CT, CSTRING, .arg_name = "uargs"},
      }
     },
     {{PACKNUM(176,129,129,SYS_delete_module),0},"delete_module", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "name_user"},
      }
     },
     {{PACKNUM(-1,130,130,-1),0},"ni_syscall", OK, RLONG, 0,},
     {{PACKNUM(179,131,131,SYS_quotactl),0},"quotactl", OK, RLONG, 4,
      {
-         {1,0, R|CT, CSTRING}, /* XXX: #3 varies */
+         {1,0, R|CT, CSTRING, .arg_name = "special"}, /* XXX: #3 varies */
      }
     },
     {{PACKNUM(121,132,132,SYS_getpgid),0},"getpgid", OK, RLONG, 1,},
@@ -503,7 +504,7 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(78,141,141,-1),0},"getdents", OK, RLONG, 3,
      {
-         {1, -2, W},
+         {1, -2, W, .arg_name = "dirent"},
          {1, RET, W},
      }
     },
@@ -513,7 +514,7 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(73,143,143,SYS_flock),0},"flock", OK, RLONG, 2,},
     {{PACKNUM(26,144,144,SYS_msync),0},"msync", OK, RLONG, 3,
      {
-         {0, -1, R},
+         {0, -1, R, .arg_name = "start"},
      }
     },
     {{PACKNUM(19,145,145,SYS_readv),0},"readv", OK, RLONG, 3,
@@ -530,7 +531,7 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(75,148,148,SYS_fdatasync),0},"fdatasync", OK, RLONG, 1,},
     {{PACKNUM(156,149,149,-1),0},"_sysctl", OK, RLONG, 1,
      {
-         {0, sizeof(struct __sysctl_args), R},
+         {0, sizeof(struct __sysctl_args), R, .arg_name = "args"},
      }
     }, /*special-cased*/
     {{PACKNUM(149,150,150,SYS_mlock),0},"mlock", OK, RLONG, 2,},
@@ -539,18 +540,18 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(152,153,153,SYS_munlockall),0},"munlockall", OK, RLONG, 0,},
     {{PACKNUM(142,154,154,SYS_sched_setparam),0},"sched_setparam", OK, RLONG, 2,
      {
-         {1, sizeof(struct sched_param), R},
+         {1, sizeof(struct sched_param), R, .arg_name = "param"},
      }
     },
     {{PACKNUM(143,155,155,SYS_sched_getparam),0},"sched_getparam", OK, RLONG, 2,
      {
-         {1, sizeof(struct sched_param), W},
+         {1, sizeof(struct sched_param), W, .arg_name = "param"},
      }
     },
     {{PACKNUM(144,156,156,SYS_sched_setscheduler),0},"sched_setscheduler", OK, RLONG,
       3,
      {
-         {2, sizeof(struct sched_param), R},
+         {2, sizeof(struct sched_param), R, .arg_name = "param"},
      }
     },
     {{PACKNUM(145,157,157,SYS_sched_getscheduler),0},"sched_getscheduler", OK, RLONG,
@@ -565,8 +566,8 @@ syscall_info_t syscall_info[] = {
       RLONG, 2, /* XXX  1, sizeof(struct timespec), U, */},
     {{PACKNUM(35,162,162,SYS_nanosleep),0},"nanosleep", OK, RLONG, 2,
      {
-         {0, sizeof(struct timespec), R},
-         {1, sizeof(struct timespec), W},
+         {0, sizeof(struct timespec), R, .arg_name = "rqtp"},
+         {1, sizeof(struct timespec), W, .arg_name = "rmtp"},
      }
     },
     {{PACKNUM(25,163,163,SYS_mremap),0},"mremap", OK, RLONG, 4,
@@ -590,30 +591,30 @@ syscall_info_t syscall_info[] = {
       /* special-cased below */},
     {{PACKNUM(15,173,173,SYS_rt_sigreturn),0},"rt_sigreturn", OK, RLONG, 0},
     {{PACKNUM(13,174,174,SYS_rt_sigaction),0},"rt_sigaction", OK, RLONG, 4,
-      /*1 is special-cased below*/{{2, sizeof(kernel_sigaction_t), W},
+      /*1 is special-cased below*/{{2, sizeof(kernel_sigaction_t), W, .arg_name = "oact"},
      }
     },
     {{PACKNUM(14,175,175,SYS_rt_sigprocmask),0},"rt_sigprocmask", OK, RLONG, 4,
      {
-         {1, sizeof(kernel_sigset_t), R},
-         {2, sizeof(kernel_sigset_t), W},
+         {1, sizeof(kernel_sigset_t), R, .arg_name = "nset"},
+         {2, sizeof(kernel_sigset_t), W, .arg_name = "oset"},
      }
     },
     {{PACKNUM(127,176,176,SYS_rt_sigpending),0},"rt_sigpending", OK, RLONG, 2,
      {
-         {0, sizeof(kernel_sigset_t), W},
+         {0, sizeof(kernel_sigset_t), W, .arg_name = "set"},
      }
     },
     {{PACKNUM(128,177,177,SYS_rt_sigtimedwait),0},"rt_sigtimedwait", OK, RLONG, 4,
      {
-         {0, sizeof(kernel_sigset_t), R},
-         {1, sizeof(siginfo_t), W},
-         {2, sizeof(struct timespec), R},
+         {0, sizeof(kernel_sigset_t), R, .arg_name = "uthese"},
+         {1, sizeof(siginfo_t), W, .arg_name = "uinfo"},
+         {2, sizeof(struct timespec), R, .arg_name = "uts"},
      }
     },
     {{PACKNUM(129,178,178,SYS_rt_sigqueueinfo),0},"rt_sigqueueinfo", OK, RLONG, 3,
      {
-         {2, sizeof(siginfo_t), R},
+         {2, sizeof(siginfo_t), R, .arg_name = "uinfo"},
      }
     },
     {{PACKNUM(130,179,179,SYS_rt_sigsuspend),0},"rt_sigsuspend", OK, RLONG, 2,
@@ -623,13 +624,13 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(17,180,180,SYS_pread64),0},"pread64", OK, RLONG, 4,
      {
-         {1, -2, W},
+         {1, -2, W, .arg_name = "buf"},
          {1, RET, W},
      }
     },
     {{PACKNUM(18,181,181,SYS_pwrite64),0},"pwrite64", OK, RLONG, 4,
      {
-         {1, -2, R},
+         {1, -2, R, .arg_name = "buf"},
      }
     },
     {{PACKNUM(-1,182,182,-1),0},"chown16", OK, RLONG, 3,
@@ -639,20 +640,20 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(79,183,183,SYS_getcwd),0},"getcwd", OK, RLONG, 2,
      {
-         {0, -1, W},
+         {0, -1, W, .arg_name = "buf"},
          {0, RET, W},
      }
     },
     {{PACKNUM(125,184,184,SYS_capget),0},"capget", OK, RLONG, 2,
      {
-         {0, sizeof(cap_user_header_t), R},
-         {1, sizeof(cap_user_data_t), W},
+         {0, sizeof(cap_user_header_t), R, .arg_name = "header"},
+         {1, sizeof(cap_user_data_t), W, .arg_name = "dataptr"},
      }
     },
     {{PACKNUM(126,185,185,SYS_capset),0},"capset", OK, RLONG, 2,
      {
-         {0, sizeof(cap_user_header_t), R},
-         {1, sizeof(cap_user_data_t), R},
+         {0, sizeof(cap_user_header_t), R, .arg_name = "header"},
+         {1, sizeof(cap_user_data_t), R, .arg_name = "data"},
      }
     },
     {{PACKNUM(131,186,186,SYS_sigaltstack),0},"sigaltstack", OK, RLONG, 2,
@@ -663,7 +664,7 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(40,187,187,SYS_sendfile),0},"sendfile", OK, RLONG, 4,
      {
-         {2, sizeof(off_t), W},
+         {2, sizeof(off_t), W, .arg_name = "offset"},
      }
     },
     {{PACKNUM(-1,188,188,-1),0},"ni_syscall", OK, RLONG, 0,},
@@ -671,7 +672,7 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(58,190,190,-1),0},"vfork", OK, RLONG, 0,},
     {{PACKNUM(97,191,191,SYS_getrlimit),0},"getrlimit", OK, RLONG, 2,
      {
-         {1, sizeof(struct rlimit), W},
+         {1, sizeof(struct rlimit), W, .arg_name = "rlim"},
      }
     },
     {{PACKNUM(-1,192,192,-1),0},"mmap2", OK, RLONG, 6,},
@@ -704,7 +705,7 @@ syscall_info_t syscall_info[] = {
 #endif
     {{PACKNUM(94,198,198,-1),0},"lchown", OK, RLONG, 3,
      {
-         {0,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "filename"},
      }
     },
     {{PACKNUM(102,199,199,SYS_getuid),0},"getuid", OK, RLONG, 0,},
@@ -723,22 +724,22 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(117,208,208,SYS_setresuid),0},"setresuid", OK, RLONG, 3,},
     {{PACKNUM(118,209,209,SYS_getresuid),0},"getresuid", OK, RLONG, 3,
      {
-         {0, sizeof(uid_t), W},
-         {1, sizeof(uid_t), W},
-         {2, sizeof(uid_t), W},
+         {0, sizeof(uid_t), W, .arg_name = "ruid"},
+         {1, sizeof(uid_t), W, .arg_name = "euid"},
+         {2, sizeof(uid_t), W, .arg_name = "suid"},
      }
     },
     {{PACKNUM(119,210,210,SYS_setresgid),0},"setresgid", OK, RLONG, 3,},
     {{PACKNUM(120,211,211,SYS_getresgid),0},"getresgid", OK, RLONG, 3,
      {
-         {0, sizeof(gid_t), W},
-         {1, sizeof(gid_t), W},
-         {2, sizeof(gid_t), W},
+         {0, sizeof(gid_t), W, .arg_name = "rgid"},
+         {1, sizeof(gid_t), W, .arg_name = "egid"},
+         {2, sizeof(gid_t), W, .arg_name = "sgid"},
      }
     },
     {{PACKNUM(92,212,212,-1),0},"chown", OK, RLONG, 3,
      {
-         {0,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "filename"},
      }
     },
     {{PACKNUM(105,213,213,SYS_setuid),0},"setuid", OK, RLONG, 1,},
@@ -751,13 +752,13 @@ syscall_info_t syscall_info[] = {
       /* XXX 0, sizeof(char), U, 1, sizeof(char), U, */},
     {{PACKNUM(27,218,219,SYS_mincore),0},"mincore", OK, RLONG, 3,
      {
-         {2,/*XXX: round up to next page size*/-1, W},
+         {2,/*XXX: round up to next page size*/-1, W, .arg_name = "vec"},
      }
     },
     {{PACKNUM(28,219,220,SYS_madvise),0},"madvise", OK, RLONG, 3,},
     {{PACKNUM(217,220,217,SYS_getdents64),0},"getdents64", OK, RLONG, 3,
      {
-         {1, -2, W},
+         {1, -2, W, .arg_name = "dirent"},
          {1, RET, W},
      }
     },
@@ -770,82 +771,82 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(187,225,225,SYS_readahead),0},"readahead", OK, RLONG, 3,},
     {{PACKNUM(188,226,226,SYS_setxattr),0},"setxattr", OK, RLONG, 5,
      {
-         {0,0, R|CT, CSTRING},
-         {1,0, R|CT, CSTRING},
-         {2, -3, R},
+         {0,0, R|CT, CSTRING, .arg_name = "pathname"},
+         {1,0, R|CT, CSTRING, .arg_name = "name"},
+         {2, -3, R, .arg_name = "value"},
      }
     },
     {{PACKNUM(189,227,227,SYS_lsetxattr),0},"lsetxattr", OK, RLONG, 5,
      {
-         {0,0, R|CT, CSTRING},
-         {1,0, R|CT, CSTRING},
-         {2, -3, R},
+         {0,0, R|CT, CSTRING, .arg_name = "pathname"},
+         {1,0, R|CT, CSTRING, .arg_name = "name"},
+         {2, -3, R, .arg_name = "value"},
      }
     },
     {{PACKNUM(190,228,228,SYS_fsetxattr),0},"fsetxattr", OK, RLONG, 5,
      {
-         {1,0, R|CT, CSTRING},
-         {2, -3, R},
+         {1,0, R|CT, CSTRING, .arg_name = "name"},
+         {2, -3, R, .arg_name = "value"},
      }
     },
     {{PACKNUM(191,229,229,SYS_getxattr),0},"getxattr", OK, RLONG, 4,
      {
-         {0,0, R|CT, CSTRING},
-         {1,0, R|CT, CSTRING},
-         {2, -3, W},
+         {0,0, R|CT, CSTRING, .arg_name = "pathname"},
+         {1,0, R|CT, CSTRING, .arg_name = "name"},
+         {2, -3, W, .arg_name = "value"},
          {2, RET, W},
      }
     },
     {{PACKNUM(192,230,230,SYS_lgetxattr),0},"lgetxattr", OK, RLONG, 4,
      {
-         {0,0, R|CT, CSTRING},
-         {1,0, R|CT, CSTRING},
-         {2, -3, W},
+         {0,0, R|CT, CSTRING, .arg_name = "pathname"},
+         {1,0, R|CT, CSTRING, .arg_name = "name"},
+         {2, -3, W, .arg_name = "value"},
          {2, RET, W},
      }
     },
     {{PACKNUM(193,231,231,SYS_fgetxattr),0},"fgetxattr", OK, RLONG, 4,
      {
-         {1,0, R|CT, CSTRING},
-         {2, -3, W},
+         {1,0, R|CT, CSTRING, .arg_name = "name"},
+         {2, -3, W, .arg_name = "value"},
          {2, RET, W},
      }
     },
     {{PACKNUM(194,232,232,SYS_listxattr),0},"listxattr", OK, RLONG, 3,
      {
-         {0,0, R|CT, CSTRING},
-         {1, -2, W},
+         {0,0, R|CT, CSTRING, .arg_name = "pathname"},
+         {1, -2, W, .arg_name = "list"},
          {1, RET, W},
      }
     },
     {{PACKNUM(195,233,233,SYS_llistxattr),0},"llistxattr", OK, RLONG, 3,
      {
-         {0,0, R|CT, CSTRING},
-         {1, -2, W},
+         {0,0, R|CT, CSTRING, .arg_name = "pathname"},
+         {1, -2, W, .arg_name = "list"},
          {1, RET, W},
      }
     },
     {{PACKNUM(196,234,234,SYS_flistxattr),0},"flistxattr", OK, RLONG, 3,
      {
-         {1, -2, W},
+         {1, -2, W, .arg_name = "list"},
          {1, RET, W},
      }
     },
     {{PACKNUM(197,235,235,SYS_removexattr),0},"removexattr", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
-         {1,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "pathname"},
+         {1,0, R|CT, CSTRING, .arg_name = "name"},
      }
     },
     {{PACKNUM(198,236,236,SYS_lremovexattr),0},"lremovexattr", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
-         {1,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "pathname"},
+         {1,0, R|CT, CSTRING, .arg_name = "name"},
      }
     },
     {{PACKNUM(199,237,237,SYS_fremovexattr),0},"fremovexattr", OK, RLONG, 2,
      {
-         {1,0, R|CT, CSTRING},
+         {1,0, R|CT, CSTRING, .arg_name = "name"},
      }
     },
     {{PACKNUM(200,238,238,SYS_tkill),0},"tkill", OK, RLONG, 2,},
@@ -856,17 +857,17 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(202,240,240,SYS_futex),0},"futex", OK, RLONG, 3,
      {
-         {0, sizeof(uint), R},
+         {0, sizeof(uint), R, .arg_name = "uaddr"},
      }
     },/*rest are special-cased*/
     {{PACKNUM(203,241,241,SYS_sched_setaffinity),0},"sched_setaffinity", OK, RLONG, 3,
      {
-         {2, -1, R},
+         {2, -1, R, .arg_name = "user_mask_ptr"},
      }
     },
     {{PACKNUM(204,242,242,SYS_sched_getaffinity),0},"sched_getaffinity", OK, RLONG, 3,
      {
-         {2, -1, W},
+         {2, -1, W, .arg_name = "user_mask_ptr"},
      }
     },
 
@@ -900,12 +901,12 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(213,254,250,-1),0},"epoll_create", OK, RLONG, 1,},
     {{PACKNUM(233,255,251,SYS_epoll_ctl),0},"epoll_ctl", OK, RLONG, 4,
      {
-         {3, sizeof(struct epoll_event), R},
+         {3, sizeof(struct epoll_event), R, .arg_name = "event"},
      }
     },
     {{PACKNUM(232,256,252,-1),0},"epoll_wait", OK, RLONG, 4,
      {
-         {1, -2, W|SYSARG_SIZE_IN_ELEMENTS, sizeof(struct epoll_event)},
+         {1, -2, W|SYSARG_SIZE_IN_ELEMENTS, sizeof(struct epoll_event), .arg_name = "events"},
          {1, RET, W|SYSARG_SIZE_IN_ELEMENTS, sizeof(struct epoll_event)},
      }
     },
@@ -914,42 +915,42 @@ syscall_info_t syscall_info[] = {
       /* XXX 0, sizeof(int), U, */},
     {{PACKNUM(222,259,257,SYS_timer_create),0},"timer_create", OK, RLONG, 3,
      {
-         {1, sizeof(struct sigevent), R},
-         {2, sizeof(timer_t), W},
+         {1, sizeof(struct sigevent), R, .arg_name = "timer_event_spec"},
+         {2, sizeof(timer_t), W, .arg_name = "created_timer_id"},
      }
     },
     {{PACKNUM(223,260,258,SYS_timer_settime),0},"timer_settime", OK, RLONG, 4,
      {
-         {2, sizeof(struct itimerspec), R},
-         {3, sizeof(struct itimerspec), W},
+         {2, sizeof(struct itimerspec), R, .arg_name = "new_setting"},
+         {3, sizeof(struct itimerspec), W, .arg_name = "old_setting"},
      }
     },
     {{PACKNUM(224,261,259,SYS_timer_gettime),0},"timer_gettime", OK, RLONG, 2,
      {
-         {1, sizeof(struct itimerspec), W},
+         {1, sizeof(struct itimerspec), W, .arg_name = "setting"},
      }
     },
     {{PACKNUM(225,262,260,SYS_timer_getoverrun),0},"timer_getoverrun", OK, RLONG, 1,},
     {{PACKNUM(226,263,261,SYS_timer_delete),0},"timer_delete", OK, RLONG, 1,},
     {{PACKNUM(227,264,262,SYS_clock_settime),0},"clock_settime", OK, RLONG, 2,
      {
-         {1, sizeof(struct timespec), R},
+         {1, sizeof(struct timespec), R, .arg_name = "tp"},
      }
     },
     {{PACKNUM(228,265,263,SYS_clock_gettime),0},"clock_gettime", OK, RLONG, 2,
      {
-         {1, sizeof(struct timespec), W},
+         {1, sizeof(struct timespec), W, .arg_name = "tp"},
      }
     },
     {{PACKNUM(229,266,264,SYS_clock_getres),0},"clock_getres", OK, RLONG, 2,
      {
-         {1, sizeof(struct timespec), W},
+         {1, sizeof(struct timespec), W, .arg_name = "tp"},
      }
     },
     {{PACKNUM(230,267,265,SYS_clock_nanosleep),0},"clock_nanosleep", OK, RLONG, 4,
      {
-         {2, sizeof(struct timespec), R},
-         {3, sizeof(struct timespec), W},
+         {2, sizeof(struct timespec), R, .arg_name = "rqtp"},
+         {3, sizeof(struct timespec), W, .arg_name = "rmtp"},
      }
     },
     {{PACKNUM(-1,268,266,-1),0},"statfs64", OK, RLONG, 3,
@@ -966,8 +967,8 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(234,270,268,SYS_tgkill),0},"tgkill", OK, RLONG, 3,},
     {{PACKNUM(235,271,269,-1),0},"utimes", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
-         {1,2 * sizeof(struct timeval), R},
+         {0,0, R|CT, CSTRING, .arg_name = "filename"},
+         {1,2 * sizeof(struct timeval), R, .arg_name = "utimes"},
      }
     },
     {{PACKNUM(-1,272,270,-1),0},"fadvise64_64", OK, RLONG, 4,},
@@ -989,25 +990,25 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(241,278,275,SYS_mq_unlink),0},"mq_unlink", OK, RLONG, 1,
      {
-         {0,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "u_name"},
      }
     },
     {{PACKNUM(242,279,276,SYS_mq_timedsend),0},"mq_timedsend", OK, RLONG, 5,
      {
-         {1, -2, R},
-         {4, sizeof(struct timespec), R
+         {1, -2, R, .arg_name = "u_msg_ptr"},
+         {4, sizeof(struct timespec), R, .arg_name = "u_abs_timeout"
      }
     },},
     {{PACKNUM(243,280,277,SYS_mq_timedreceive),0},"mq_timedreceive", OK, RLONG, 5,
      {
-         {1, -2, W},
-         {3, sizeof(unsigned int), W},
-         {4, sizeof(struct timespec), R
+         {1, -2, W, .arg_name = "u_msg_ptr"},
+         {3, sizeof(unsigned int), W, .arg_name = "u_msg_prio"},
+         {4, sizeof(struct timespec), R, .arg_name = "u_abs_timeout"
      }
     },},
     {{PACKNUM(244,281,278,SYS_mq_notify),0},"mq_notify", OK, RLONG, 2,
      {
-         {1, sizeof(struct sigevent), R},
+         {1, sizeof(struct sigevent), R, .arg_name = "u_notification"},
      }
     },
     {{PACKNUM(245,282,279,SYS_mq_getsetattr),0},"mq_getsetattr", OK, RLONG, 3,
@@ -1019,31 +1020,31 @@ syscall_info_t syscall_info[] = {
       /* XXX 2, sizeof(struct kexec_segment), U, */},
     {{PACKNUM(247,284,280,SYS_waitid),0},"waitid", OK, RLONG, 5,
      {
-         {2, sizeof(siginfo_t), W},
-         {4, sizeof(struct rusage), W},
+         {2, sizeof(siginfo_t), W, .arg_name = "infop"},
+         {4, sizeof(struct rusage), W, .arg_name = "ru"},
      }
     },
     {{PACKNUM(-1,285,-1,-1),0},"ni_syscall", OK, RLONG, 0,},
     {{PACKNUM(248,286,309,SYS_add_key),0},"add_key", OK, RLONG, 5,
      {
-         {0,0, R|CT, CSTRING},
-         {1,0, R|CT, CSTRING},
-         {2, -3, R},
+         {0,0, R|CT, CSTRING, .arg_name = "_type"},
+         {1,0, R|CT, CSTRING, .arg_name = "_description"},
+         {2, -3, R, .arg_name = "_payload"},
      }
     },
     {{PACKNUM(249,287,310,SYS_request_key),0},"request_key", OK, RLONG, 4,
      {
-         {0,0, R|CT, CSTRING},
-         {1,0, R|CT, CSTRING},
-         {2,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "_type"},
+         {1,0, R|CT, CSTRING, .arg_name = "_description"},
+         {2,0, R|CT, CSTRING, .arg_name = "_callout_info"},
      }
     },
     {{PACKNUM(250,288,311,SYS_keyctl),0},"keyctl", OK, RLONG, 5,
      {
-         {1,0, R|CT, CSTRING},
-         {2, -3, R},
+         {1,0, R|CT, CSTRING, .arg_name = "arg2"},
+         {2, -3, R, .arg_name = "arg3"},
          {2, RET, R},
-         {3,0, R|CT, CSTRING},
+         {3,0, R|CT, CSTRING, .arg_name = "arg4"},
      }
     },
     {{PACKNUM(251,289,314,SYS_ioprio_set),0},"ioprio_set", OK, RLONG, 3,},
@@ -1051,7 +1052,7 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(253,291,316,-1),0},"inotify_init", OK, RLONG, 0,},
     {{PACKNUM(254,292,317,SYS_inotify_add_watch),0},"inotify_add_watch", OK, RLONG, 3,
      {
-         {1,0, R|CT, CSTRING},
+         {1,0, R|CT, CSTRING, .arg_name = "pathname"},
      }
     },
     {{PACKNUM(255,293,318,SYS_inotify_rm_watch),0},"inotify_rm_watch", OK, RLONG, 2,},
@@ -1059,28 +1060,28 @@ syscall_info_t syscall_info[] = {
       /* XXX 2, sizeof(unsigned long), U, 3, sizeof(unsigned long), U, */},
     {{PACKNUM(257,295,322,SYS_openat),0},"openat", OK, RLONG, 4,
      {
-         {1,0, R|CT, CSTRING},
+         {1,0, R|CT, CSTRING, .arg_name = "filename"},
      }
     },
     {{PACKNUM(258,296,323,SYS_mkdirat),0},"mkdirat", OK, RLONG, 3,
      {
-         {1,0, R|CT, CSTRING},
+         {1,0, R|CT, CSTRING, .arg_name = "pathname"},
      }
     },
     {{PACKNUM(259,297,324,SYS_mknodat),0},"mknodat", OK, RLONG, 4,
      {
-         {1,0, R|CT, CSTRING},
+         {1,0, R|CT, CSTRING, .arg_name = "filename"},
      }
     },
     {{PACKNUM(260,298,325,SYS_fchownat),0},"fchownat", OK, RLONG, 5,
      {
-         {1,0, R|CT, CSTRING},
+         {1,0, R|CT, CSTRING, .arg_name = "filename"},
      }
     },
     {{PACKNUM(261,299,326,-1),0},"futimesat", OK, RLONG, 3,
      {
-         {1,0, R|CT, CSTRING},
-         {2,2 * sizeof(struct timeval), R},
+         {1,0, R|CT, CSTRING, .arg_name = "filename"},
+         {2,2 * sizeof(struct timeval), R, .arg_name = "utimes"},
      }
     },
 #ifndef X64
@@ -1094,42 +1095,42 @@ syscall_info_t syscall_info[] = {
 #endif
     {{PACKNUM(263,301,328,SYS_unlinkat),0},"unlinkat", OK, RLONG, 3,
      {
-         {1,0, R|CT, CSTRING},
+         {1,0, R|CT, CSTRING, .arg_name = "pathname"},
      }
     },
     {{PACKNUM(264,302,329,SYS_renameat),0},"renameat", OK, RLONG, 4,
      {
-         {1,0, R|CT, CSTRING},
-         {3,0, R|CT, CSTRING},
+         {1,0, R|CT, CSTRING, .arg_name = "oldname"},
+         {3,0, R|CT, CSTRING, .arg_name = "newname"},
      }
     },
     {{PACKNUM(265,303,330,SYS_linkat),0},"linkat", OK, RLONG, 5,
      {
-         {1,0, R|CT, CSTRING},
-         {3,0, R|CT, CSTRING},
+         {1,0, R|CT, CSTRING, .arg_name = "oldname"},
+         {3,0, R|CT, CSTRING, .arg_name = "newname"},
      }
     },
     {{PACKNUM(266,304,331,SYS_symlinkat),0},"symlinkat", OK, RLONG, 3,
      {
-         {0,0, R|CT, CSTRING},
-         {2,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "oldname"},
+         {2,0, R|CT, CSTRING, .arg_name = "newname"},
      }
     },
     {{PACKNUM(267,305,332,SYS_readlinkat),0},"readlinkat", OK, RLONG, 4,
      {
-         {1,0, R|CT, CSTRING},
-         {2, -3, W},
+         {1,0, R|CT, CSTRING, .arg_name = "pathname"},
+         {2, -3, W, .arg_name = "buf"},
          {2, RET, W},
      }
     },
     {{PACKNUM(268,306,333,SYS_fchmodat),0},"fchmodat", OK, RLONG, 3,
      {
-         {1,0, R|CT, CSTRING},
+         {1,0, R|CT, CSTRING, .arg_name = "filename"},
      }
     },
     {{PACKNUM(269,307,334,SYS_faccessat),0},"faccessat", OK, RLONG, 3,
      {
-         {1,0, R|CT, CSTRING},
+         {1,0, R|CT, CSTRING, .arg_name = "filename"},
      }
     },
     {{PACKNUM(270,308,335,SYS_pselect6),0},"pselect6", OK, RLONG, 6,
@@ -1143,7 +1144,7 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(272,310,337,SYS_unshare),0},"unshare", OK, RLONG, 1,},
     {{PACKNUM(273,311,338,SYS_set_robust_list),0},"set_robust_list", OK, RLONG, 2,
      {
-         {0, -1, R},
+         {0, -1, R, .arg_name = "head"},
      }
     },
     {{PACKNUM(274,312,339,SYS_get_robust_list),0},"get_robust_list", OK, RLONG, 3,
@@ -1163,20 +1164,20 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(281,319,346,SYS_epoll_pwait),0},"epoll_pwait", OK, RLONG, 6,
      {
-         {1, -2, W|SYSARG_SIZE_IN_ELEMENTS, sizeof(struct epoll_event)},
+         {1, -2, W|SYSARG_SIZE_IN_ELEMENTS, sizeof(struct epoll_event), .arg_name = "events"},
          {1, RET, W|SYSARG_SIZE_IN_ELEMENTS, sizeof(struct epoll_event)},
-         {4, sizeof(kernel_sigset_t), R},
+         {4, sizeof(kernel_sigset_t), R, .arg_name = "sigmask"},
      }
     },
     {{PACKNUM(280,320,348,SYS_utimensat),0},"utimensat", OK, RLONG, 4,
      {
-         {1,0, R|CT, CSTRING},
-         {2,2 * sizeof(struct timespec), R},
+         {1,0, R|CT, CSTRING, .arg_name = "filename"},
+         {2,2 * sizeof(struct timespec), R, .arg_name = "utimes"},
      }
     },
     {{PACKNUM(282,321,349,-1),0},"signalfd", OK, RLONG, 3,
      {
-         {1, sizeof(kernel_sigset_t), R},
+         {1, sizeof(kernel_sigset_t), R, .arg_name = "user_mask"},
      }
     },
     {{PACKNUM(283,322,350,SYS_timerfd_create),0},"timerfd_create", OK, RLONG, 2,},
@@ -1184,13 +1185,13 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(285,324,352,SYS_fallocate),0},"fallocate", OK, RLONG, 4,},
     {{PACKNUM(286,325,353,SYS_timerfd_settime),0},"timerfd_settime", OK, RLONG, 4,
      {
-         {2, sizeof(struct itimerspec), R},
-         {3, sizeof(struct itimerspec), W},
+         {2, sizeof(struct itimerspec), R, .arg_name = "utmr"},
+         {3, sizeof(struct itimerspec), W, .arg_name = "otmr"},
      }
     },
     {{PACKNUM(287,326,354,SYS_timerfd_gettime),0},"timerfd_gettime", OK, RLONG, 2,
      {
-         {1, sizeof(struct itimerspec), W},
+         {1, sizeof(struct itimerspec), W, .arg_name = "otmr"},
      }
     },
     {{PACKNUM(289,327,355,SYS_signalfd4),0},"signalfd4", OK, RLONG, 4,
@@ -1200,8 +1201,8 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(292,330,358,SYS_dup3),0},"dup3", OK, RLONG, 3,},
     {{PACKNUM(293,331,359,SYS_pipe2),0},"pipe2", OK, RLONG, 2,
      {
-         {0, sizeof(int)*2, W},
-         {1, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT},
+         {0, sizeof(int)*2, W, .arg_name = "filedes"},
+         {1, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "flags"},
      }
     },
     {{PACKNUM(294,332,360,SYS_inotify_init1),0},"inotify_init1", OK, RLONG, 1,},
@@ -1218,10 +1219,10 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(301,339,368,SYS_fanotify_mark),0},"fanotify_mark", UNKNOWN, RLONG, 0, },
     {{PACKNUM(302,340,369,SYS_prlimit64),0},"prlimit64", OK, RLONG, 4,
      {
-         {0, sizeof(pid_t), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT},
-         {1, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT},
-         {2, sizeof(struct rlimit), R},
-         {3, sizeof(struct rlimit), W},
+         {0, sizeof(pid_t), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "pid"},
+         {1, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "resource"},
+         {2, sizeof(struct rlimit), R, .arg_name = "new_rlim"},
+         {3, sizeof(struct rlimit), W, .arg_name = "old_rlim"},
      }
     },
     {{PACKNUM(303,341,370,SYS_name_to_handle_at),0},"name_to_handle_at", UNKNOWN,
@@ -1231,53 +1232,53 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(305,343,372,SYS_clock_adjtime),0},"clock_adjtime", UNKNOWN, RLONG, 0, },
     {{PACKNUM(306,344,373,SYS_syncfs),0},"syncfs", OK, RLONG, 1,
      {
-         {0, sizeof(int),SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT},
+         {0, sizeof(int),SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "fd"},
      }
     },
     {{PACKNUM(307,345,374,SYS_sendmmsg),0},"sendmmsg", UNKNOWN, RLONG, 0, },
     {{PACKNUM(308,346,375,SYS_setns),0},"setns", UNKNOWN, RLONG, 0, },
     {{PACKNUM(310,347,376,SYS_process_vm_readv),0},"process_vm_readv", OK, RLONG, 6,
      {
-         {0, sizeof(pid_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT},
+         {0, sizeof(pid_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "pid"},
          {1, -2, R|SYSARG_SIZE_IN_ELEMENTS, sizeof(struct iovec)},
-         {2, sizeof(unsigned long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT},
+         {2, sizeof(unsigned long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "liovcnt"},
          {3, -4, R|SYSARG_SIZE_IN_ELEMENTS, sizeof(struct iovec)},
-         {4, sizeof(unsigned long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT},
-         {5, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT},
+         {4, sizeof(unsigned long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "riovcnt"},
+         {5, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "flags"},
      }
     },
     {{PACKNUM(311,348,377,SYS_process_vm_writev),0},"process_vm_writev", OK, RLONG, 6,
      {
-         {0, sizeof(pid_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT},
+         {0, sizeof(pid_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "pid"},
          {1, -2, R|SYSARG_SIZE_IN_ELEMENTS, sizeof(struct iovec)},
-         {2, sizeof(unsigned long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT},
+         {2, sizeof(unsigned long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "liovcnt"},
          {3, -4, R|SYSARG_SIZE_IN_ELEMENTS, sizeof(struct iovec)},
-         {4, sizeof(unsigned long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT},
-         {5, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT},
+         {4, sizeof(unsigned long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "riovcnt"},
+         {5, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "flags"},
      }
     },
     {{PACKNUM(312,349,-1,SYS_kcmp),0},"kcmp", UNKNOWN, RLONG, 0, },
     {{PACKNUM(313,350,-1,SYS_finit_module),0},"finit_module", OK, RLONG, 3,
      {
-         {0, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT},
-         {1, 0, R|CT, CSTRING},
-         {2, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT},
+         {0, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "fd"},
+         {1, 0, R|CT, CSTRING, .arg_name = "uargs"},
+         {2, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "flags"},
      }
     },
     /* TODO: Fill in the ones in between. */
     {{PACKNUM(318,355,384,SYS_getrandom),0},"getrandom", OK, RLONG, 3,
      {
-         {0, -1, W},
-         {1, sizeof(size_t), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT},
-         {2, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT},
+         {0, -1, W, .arg_name = "buf"},
+         {1, sizeof(size_t), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "count"},
+         {2, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "flags"},
      }
     },
     {{PACKNUM(334,386,398,SYS_rseq),0},"rseq", OK, RLONG, 4,
      {
-         {0, -1, R},
-         {1, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT},
-         {2, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT},
-         {3, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT},
+         {0, -1, R, .arg_name = "rseq"},
+         {1, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "rseq_len"},
+         {2, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "sig"},
+         {3, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "flags"},
      }
     },
 
@@ -1290,79 +1291,79 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(41,-1,281,SYS_socket),0},"socket", OK, RLONG, 3, },
     {{PACKNUM(42,-1,283,SYS_connect),0},"connect", OK, RLONG, 3,
      {
-         {1, -2, R|CT, SYSARG_TYPE_SOCKADDR},
+         {1, -2, R|CT, SYSARG_TYPE_SOCKADDR, .arg_name = "uservaddr"},
      }
     },
     {{PACKNUM(43,-1,285,SYS_accept),0},"accept", OK, RLONG, 3,
      {
-         {1, -2, WI|CT, SYSARG_TYPE_SOCKADDR},
-         {2, sizeof(socklen_t), W|HT, DRSYS_TYPE_UNSIGNED_INT},
+         {1, -2, WI|CT, SYSARG_TYPE_SOCKADDR, .arg_name = "upeer_sockaddr"},
+         {2, sizeof(socklen_t), W|HT, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "upeer_addrlen"},
      }
     },
     {{PACKNUM(44,-1,290,SYS_sendto),0},"sendto", OK, RLONG, 6,
      {
-         {1, -2, R},
-         {4, -5, R|CT, SYSARG_TYPE_SOCKADDR},
-         {5, sizeof(socklen_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT},
+         {1, -2, R, .arg_name = "buff"},
+         {4, -5, R|CT, SYSARG_TYPE_SOCKADDR, .arg_name = "addr"},
+         {5, sizeof(socklen_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "addr_len"},
      }
     },
     {{PACKNUM(45,-1,292,SYS_recvfrom),0},"recvfrom", OK, RLONG, 6,
      {
-         {1, -2, W},
-         {4, -5, WI|CT, SYSARG_TYPE_SOCKADDR},
+         {1, -2, W, .arg_name = "ubuf"},
+         {4, -5, WI|CT, SYSARG_TYPE_SOCKADDR, .arg_name = "addr"},
          {5, sizeof(socklen_t), R|W|HT|SYSARG_IGNORE_IF_PREV_NULL,
-           DRSYS_TYPE_UNSIGNED_INT},
+           DRSYS_TYPE_UNSIGNED_INT, .arg_name = "addr_len"},
      }
     },
     {{PACKNUM(46,-1,296,SYS_sendmsg),0},"sendmsg", OK, RLONG, 3,
      {
-         {1, sizeof(struct msghdr), R|CT, SYSARG_TYPE_MSGHDR},
+         {1, sizeof(struct msghdr), R|CT, SYSARG_TYPE_MSGHDR, .arg_name = "msg"},
      }
     },
     {{PACKNUM(47,-1,297,SYS_recvmsg),0},"recvmsg", OK, RLONG, 3,
      {
-         {1, sizeof(struct msghdr), W|CT, SYSARG_TYPE_MSGHDR},
+         {1, sizeof(struct msghdr), W|CT, SYSARG_TYPE_MSGHDR, .arg_name = "msg"},
      }
     },
     {{PACKNUM(48,-1,293,SYS_shutdown),0},"shutdown", OK, RLONG, 2, },
     {{PACKNUM(49,-1,282,SYS_bind),0},"bind", OK, RLONG, 3,
      {
-         {1, -2, R|CT, SYSARG_TYPE_SOCKADDR},
+         {1, -2, R|CT, SYSARG_TYPE_SOCKADDR, .arg_name = "umyaddr"},
      }
     },
     {{PACKNUM(50,-1,284,SYS_listen),0},"listen", OK, RLONG, 2, },
     {{PACKNUM(51,-1,286,SYS_getsockname),0},"getsockname", OK, RLONG, 3,
      {
-         {1, -2, WI|CT, SYSARG_TYPE_SOCKADDR},
-         {2, sizeof(socklen_t), W|HT, DRSYS_TYPE_UNSIGNED_INT},
+         {1, -2, WI|CT, SYSARG_TYPE_SOCKADDR, .arg_name = "usockaddr"},
+         {2, sizeof(socklen_t), W|HT, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "usockaddr_len"},
      }
     },
     {{PACKNUM(52,-1,287,SYS_getpeername),0},"getpeername", OK, RLONG, 3,
      {
-         {1, -2, WI|CT, SYSARG_TYPE_SOCKADDR},
-         {2, sizeof(socklen_t), W|HT, DRSYS_TYPE_UNSIGNED_INT},
+         {1, -2, WI|CT, SYSARG_TYPE_SOCKADDR, .arg_name = "usockaddr"},
+         {2, sizeof(socklen_t), W|HT, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "usockaddr_len"},
      }
     },
     {{PACKNUM(53,-1,288,SYS_socketpair),0},"socketpair", OK, RLONG, 4,
      {
-         {3,2*sizeof(int), W},
+         {3,2*sizeof(int), W, .arg_name = "usockvec"},
      }
     },
     {{PACKNUM(54,-1,294,SYS_setsockopt),0},"setsockopt", OK, RLONG, 5,
      {
-         {3, -4, R},
+         {3, -4, R, .arg_name = "optval"},
      }
     },
     {{PACKNUM(55,-1,295,SYS_getsockopt),0},"getsockopt", OK, RLONG, 5,
      {
-         {3, -4, WI},
-         {4, sizeof(socklen_t), W|HT, DRSYS_TYPE_UNSIGNED_INT},
+         {3, -4, WI, .arg_name = "optval"},
+         {4, sizeof(socklen_t), W|HT, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "optlen"},
      }
     },
     {{PACKNUM(64,-1,299,SYS_semget),0},"semget", OK, RLONG, 3, },
     {{PACKNUM(65,-1,298,SYS_semop),0},"semop", OK, RLONG, 3,
      {
-         {1, -2, R|SYSARG_SIZE_IN_ELEMENTS, sizeof(struct sembuf)},
+         {1, -2, R|SYSARG_SIZE_IN_ELEMENTS, sizeof(struct sembuf), .arg_name = "tsops"},
      }
     },
     {{PACKNUM(66,-1,300,SYS_semctl),0},"semctl", OK, RLONG, 4, /*special-cased*/},
@@ -1371,18 +1372,18 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(68,-1,303,SYS_msgget),0},"msgget", OK, RLONG, 2, },
     {{PACKNUM(69,-1,301,SYS_msgsnd),0},"msgsnd", OK, RLONG, 4,
      {
-         {1, -2, R|CT, SYSARG_TYPE_MSGBUF},
+         {1, -2, R|CT, SYSARG_TYPE_MSGBUF, .arg_name = "msgp"},
      }
     },
     {{PACKNUM(70,-1,302,SYS_msgrcv),0},"msgrcv", OK, RLONG, 5,
      {
-         {1, -2, W|CT, SYSARG_TYPE_MSGBUF},
+         {1, -2, W|CT, SYSARG_TYPE_MSGBUF, .arg_name = "msgp"},
      }
     },
     {{PACKNUM(71,-1,304,SYS_msgctl),0},"msgctl", OK, RLONG, 3, /*special-cased*/},
     {{PACKNUM(158,384,-1,-1),0},"arch_prctl", OK, RLONG, 2,
      {
-         {0, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT},
+         {0, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "code"},
          /* 2nd arg is special-cased */
      }
     },
@@ -1400,27 +1401,27 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(215,-1,-1,-1),0},"epoll_wait_old", UNKNOWN, RLONG, 0, },
     {{PACKNUM(220,-1,-1,SYS_semtimedop),0},"semtimedop", OK, RLONG, 4,
      {
-         {1,-2,R|SYSARG_SIZE_IN_ELEMENTS,sizeof(struct sembuf)},
-         {3,sizeof(struct timespec),R},
+         {1,-2,R|SYSARG_SIZE_IN_ELEMENTS,sizeof(struct sembuf), .arg_name = "tsops"},
+         {3,sizeof(struct timespec),R, .arg_name = "timeout"},
      }
     },
     {{PACKNUM(236,-1,-1,-1),0},"vserver", UNKNOWN, RLONG, 0, },
     {{PACKNUM(262,-1,-1,SYS_newfstatat),0},"newfstatat", OK, RLONG, 4,
      {
-         {1,0, R|CT, CSTRING},
-         {2,sizeof(struct stat),W},
+         {1,0, R|CT, CSTRING, .arg_name = "filename"},
+         {2,sizeof(struct stat),W, .arg_name = "statbuf"},
      }
     },
     {{PACKNUM(288,-1,366,-1),0},"paccept", OK, RLONG, 4,
      {
-         {1,-2,WI|CT,SYSARG_TYPE_SOCKADDR},
-         {2,sizeof(int),W, DRSYS_TYPE_SIGNED_INT},
+         {1,-2,WI|CT,SYSARG_TYPE_SOCKADDR, .arg_name = "upeer_sockaddr"},
+         {2,sizeof(int),W, DRSYS_TYPE_SIGNED_INT, .arg_name = "upeer_addrlen"},
      }
     }, /* == accept4 */
     {{PACKNUM(332,383,397,SYS_statx),0},"statx", OK, RLONG, 5,
      {
-         {1,0, R|CT, CSTRING},
-         {4,sizeof(struct statx),W},
+         {1,0, R|CT, CSTRING, .arg_name = "pathname"},
+         {4,sizeof(struct statx),W, .arg_name = "statxbuf"},
      }
     },
 #ifdef AARCHXX
