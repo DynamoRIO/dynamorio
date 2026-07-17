@@ -987,6 +987,7 @@ set_return_arg_vals(void *drcontext, cls_syscall_t *pt, drsys_arg_t *arg /*IN/OU
     arg->reg = DR_REG_NULL;
     arg->start_addr = NULL;
     arg->enum_name = NULL;
+    arg->arg_name = NULL;
     if (have_retval) {
         get_syscall_result((syscall_info_t *)arg->syscall, pt, NULL, &arg->value64, NULL);
         arg->value = (ptr_uint_t)arg->value64;
@@ -1798,13 +1799,16 @@ drsys_iterate_args_common(void *drcontext, cls_syscall_t *pt, syscall_info_t *sy
             }
             arg->mode = mode_from_flags(sysinfo->arg[compacted].flags);
             arg->enum_name = sysinfo->arg[compacted].type_name;
+            arg->arg_name = sysinfo->arg[compacted].arg_name;
             /* Go to next entry.  Skip double entries. */
             while (sysinfo->arg[compacted].param == i &&
                    !sysarg_invalid(&sysinfo->arg[compacted]))
                 compacted++;
             ASSERT(compacted <= MAX_ARGS_IN_ENTRY, "error in table entry");
-        } else
+        } else {
             arg->enum_name = NULL;
+            arg->arg_name = NULL;
+        }
         ASSERT(arg->type < NUM_PARAM_TYPE_NAMES, "invalid type enum val");
         arg->type_name = param_type_names[arg->type];
 
