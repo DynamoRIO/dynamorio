@@ -1164,9 +1164,13 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(281,319,346,SYS_epoll_pwait),0},"epoll_pwait", OK, RLONG, 6,
      {
+         {0, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "epfd"},
          {1, -2, W|SYSARG_SIZE_IN_ELEMENTS, sizeof(struct epoll_event), .arg_name = "events"},
          {1, RET, W|SYSARG_SIZE_IN_ELEMENTS, sizeof(struct epoll_event)},
+         {2, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "maxevents"},
+         {3, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "timeout"},
          {4, sizeof(kernel_sigset_t), R, .arg_name = "sigmask"},
+         {5, sizeof(size_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "sigsetsize"},
      }
     },
     {{PACKNUM(280,320,348,SYS_utimensat),0},"utimensat", OK, RLONG, 4,
