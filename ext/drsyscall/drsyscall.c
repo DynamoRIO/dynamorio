@@ -1323,11 +1323,14 @@ sysarg_get_size(void *drcontext, cls_syscall_t *pt, sysarg_iter_info_t *ii,
             int sz_argnum;
             size = (ptr_uint_t)pt->sysarg[-arg->size];
             sz_argnum = (-arg->size < arg->param) ? 0 : argnum + 1;
-            for (; !sysarg_invalid(&sysinfo->arg[sz_argnum]); sz_argnum++) {
+            for (; sz_argnum < MAX_ARGS_IN_ENTRY &&
+                   !sysarg_invalid(&sysinfo->arg[sz_argnum]);
+                 sz_argnum++) {
                 if (sysinfo->arg[sz_argnum].param == -arg->size)
                     break;
             }
-            if (sysinfo->arg[sz_argnum].size == sizeof(uint))
+            if (sz_argnum < MAX_ARGS_IN_ENTRY &&
+                sysinfo->arg[sz_argnum].size == sizeof(uint))
                 size = (uint)size;
         }
         if (TESTANY(SYSARG_LENGTH_INOUT, arg->flags)) {
@@ -1339,11 +1342,14 @@ sysarg_get_size(void *drcontext, cls_syscall_t *pt, sysarg_iter_info_t *ii,
              * If the size is behind us, we start from 0; else, from next.
              */
             sz_argnum = (-arg->size < arg->param) ? 0 : argnum + 1;
-            for (; !sysarg_invalid(&sysinfo->arg[sz_argnum]); sz_argnum++) {
+            for (; sz_argnum < MAX_ARGS_IN_ENTRY &&
+                   !sysarg_invalid(&sysinfo->arg[sz_argnum]);
+                 sz_argnum++) {
                 if (sysinfo->arg[sz_argnum].param == -arg->size)
                     break;
             }
-            ASSERT(!sysarg_invalid(&sysinfo->arg[sz_argnum]),
+            ASSERT(sz_argnum < MAX_ARGS_IN_ENTRY &&
+                       !sysarg_invalid(&sysinfo->arg[sz_argnum]),
                    "in/out size should have own entry");
             ASSERT(sysinfo->arg[sz_argnum].size > 0, "in/out size must be immed");
             ASSERT(sysinfo->arg[sz_argnum].size <= sizeof(size),
@@ -1521,7 +1527,8 @@ process_post_syscall_reads_and_writes(cls_syscall_t *pt, sysarg_iter_info_t *ii)
             pt->sysarg[sysinfo->arg[i].param]);
         if (sysarg_invalid(&sysinfo->arg[i]))
             break;
-        ASSERT(i < SYSCALL_NUM_ARG_STORE, "not storing enough args");
+        ASSERT(sysinfo->arg[i].param < SYSCALL_NUM_ARG_STORE,
+               "not storing enough args");
         if (!TESTANY(SYSARG_WRITE, sysinfo->arg[i].flags))
             continue;
         ASSERT(!TESTANY(SYSARG_INLINED, sysinfo->arg[i].flags),
@@ -1768,7 +1775,7 @@ drsys_iterate_args_common(void *drcontext, cls_syscall_t *pt, syscall_info_t *sy
         arg->mode = DRSYS_PARAM_IN;
 
         /* XXX i#1089: add type info for the non-memory-complex-type args */
-        if (!sysarg_invalid(&sysinfo->arg[compacted]) &&
+        if (compacted < MAX_ARGS_IN_ENTRY && !sysarg_invalid(&sysinfo->arg[compacted]) &&
             sysinfo->arg[compacted].param == i) {
             if (SYSARG_MISC_HAS_TYPE(sysinfo->arg[compacted].flags)) {
                 arg->type = type_from_arg_info(&sysinfo->arg[compacted]);
@@ -1801,7 +1808,8 @@ drsys_iterate_args_common(void *drcontext, cls_syscall_t *pt, syscall_info_t *sy
             arg->enum_name = sysinfo->arg[compacted].type_name;
             arg->arg_name = sysinfo->arg[compacted].arg_name;
             /* Go to next entry.  Skip double entries. */
-            while (sysinfo->arg[compacted].param == i &&
+            while (compacted < MAX_ARGS_IN_ENTRY &&
+                   sysinfo->arg[compacted].param == i &&
                    !sysarg_invalid(&sysinfo->arg[compacted]))
                 compacted++;
             ASSERT(compacted <= MAX_ARGS_IN_ENTRY, "error in table entry");
@@ -1945,12 +1953,12 @@ drsys_event_pre_syscall(void *drcontext, int initial_num)
                     /* Handle 32-bit MacOS syscalls that have 64-bit params, which DR
                      * treats as two slots (params are on the stack).
                      */
-                    while (pt->sysinfo != NULL &&
+                    while (pt->sysinfo != NULL && compacted < MAX_ARGS_IN_ENTRY &&
                            !sysarg_invalid(&pt->sysinfo->arg[compacted]) &&
                            pt->sysinfo->arg[compacted].param < i)
                         compacted++;
                     ASSERT(compacted <= MAX_ARGS_IN_ENTRY, "error in table entry");
-                    if (pt->sysinfo != NULL &&
+                    if (pt->sysinfo != NULL && compacted < MAX_ARGS_IN_ENTRY &&
                         !sysarg_invalid(&pt->sysinfo->arg[compacted]) &&
                         TESTANY(SYSARG_INLINED, pt->sysinfo->arg[compacted].flags) &&
                         pt->sysinfo->arg[compacted].size == 8) {
