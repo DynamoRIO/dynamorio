@@ -62,7 +62,9 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(3,6,6,SYS_close),0},"close", OK, RLONG, 1,},
     {{PACKNUM(-1,7,7,-1),0},"waitpid", OK, RLONG, 3,
      {
+         {0, sizeof(pid_t), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "pid"},
          {1, sizeof(int), W, .arg_name = "stat_addr"},
+         {2, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "options"},
      }
     },
     {{PACKNUM(85,8,8,-1),0},"creat", OK, RLONG, 2,
@@ -110,15 +112,17 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(-1,16,16,-1),0},"lchown16", OK, RLONG, 3,
      {
-         {0,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "filename"},
+         {1, sizeof(__kernel_old_uid_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "user"},
+         {2, sizeof(__kernel_old_gid_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "group"},
      }
     },
     {{PACKNUM(-1,17,17,-1),0},"ni_syscall", OK, RLONG, 0,},
 #if !defined(SYS) && !defined(AARCH64)
     {{PACKNUM(-1,18,18,-1),0},"stat", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
-         {1, sizeof(struct __old_kernel_stat), W},
+         {0,0, R|CT, CSTRING, .arg_name = "filename"},
+         {1, sizeof(struct __old_kernel_stat), W, .arg_name = "statbuf"},
      }
     },
 #endif
@@ -140,14 +144,18 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(-1,22,22,-1),0},"umount", OK, RLONG, 1,
      {
-         {0,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "name"},
      }
     },
-    {{PACKNUM(-1,23,23,-1),0},"setuid16", OK, RLONG, 1,},
+    {{PACKNUM(-1,23,23,-1),0},"setuid16", OK, RLONG, 1,
+     {
+         {0, sizeof(__kernel_old_uid_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "uid"},
+     }
+    },
     {{PACKNUM(-1,24,24,-1),0},"getuid16", OK, RLONG, 0,},
     {{PACKNUM(-1,25,25,-1),0},"stime", OK, RLONG, 1,
      {
-         {0, sizeof(time_t), R},
+         {0, sizeof(time_t), R, .arg_name = "tptr"},
      }
     },
     {{PACKNUM(101,26,26,SYS_ptrace),0},"ptrace", OK, RLONG, 4,},
@@ -155,7 +163,8 @@ syscall_info_t syscall_info[] = {
 #if !defined(SYS) && !defined(AARCH64)
     {{PACKNUM(-1,28,28,SYS_fstat),0},"fstat", OK, RLONG, 2,
      {
-         {1, sizeof(struct __old_kernel_stat), W},
+         {0, sizeof(unsigned int), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "fd"},
+         {1, sizeof(struct __old_kernel_stat), W, .arg_name = "statbuf"},
      }
     },
 #endif
@@ -178,7 +187,11 @@ syscall_info_t syscall_info[] = {
          {0,0, R|CT, CSTRING, .arg_name = "filename"},
      }
     },
-    {{PACKNUM(-1,34,34,-1),0},"nice", OK, RLONG, 1,},
+    {{PACKNUM(-1,34,34,-1),0},"nice", OK, RLONG, 1,
+     {
+         {0, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "increment"},
+     }
+    },
     {{PACKNUM(-1,35,35,-1),0},"ni_syscall", OK, RLONG, 0,},
     {{PACKNUM(162,36,36,SYS_sync),0},"sync", OK, RLONG, 0,},
     {{PACKNUM(62,37,37,SYS_kill),0},"kill", OK, RLONG, 2,},
@@ -211,9 +224,18 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(-1,44,44,-1),0},"ni_syscall", OK, RLONG, 0,},
     {{PACKNUM(12,45,45,SYS_brk),0},"brk", OK, RLONG, 1,},
-    {{PACKNUM(-1,46,46,-1),0},"setgid16", OK, RLONG, 1,},
+    {{PACKNUM(-1,46,46,-1),0},"setgid16", OK, RLONG, 1,
+     {
+         {0, sizeof(__kernel_old_gid_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "gid"},
+     }
+    },
     {{PACKNUM(-1,47,47,-1),0},"getgid16", OK, RLONG, 0,},
-    {{PACKNUM(-1,48,48,-1),0},"signal", OK, RLONG, 2,},
+    {{PACKNUM(-1,48,48,-1),0},"signal", OK, RLONG, 2,
+     {
+         {0, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "sig"},
+         {1, sizeof(void *), SYSARG_INLINED, DRSYS_TYPE_POINTER, .arg_name = "handler"},
+     }
+    },
     {{PACKNUM(-1,49,49,-1),0},"geteuid16", OK, RLONG, 0,},
     {{PACKNUM(-1,50,50,-1),0},"getegid16", OK, RLONG, 0,},
     {{PACKNUM(163,51,51,SYS_acct),0},"acct", OK, RLONG, 1,
@@ -223,7 +245,8 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(-1,52,52,SYS_umount2),0},"umount2", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "name"},
+         {1, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "flags"},
      }
     },
     {{PACKNUM(-1,53,53,-1),0},"ni_syscall", OK, RLONG, 0,},
@@ -238,7 +261,10 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(109,57,57,SYS_setpgid),0},"setpgid", OK, RLONG, 2,},
     {{PACKNUM(-1,58,58,-1),0},"ni_syscall", OK, RLONG, 0,},
     {{PACKNUM(-1,59,59,-1),0},"olduname", OK, RLONG, 1,
-      /* XXX: ***Missing prototype*** */ },
+     {
+         {0, sizeof(void *), SYSARG_INLINED, DRSYS_TYPE_POINTER, .arg_name = "name"},
+     }
+    },
     {{PACKNUM(95,60,60,SYS_umask),0},"umask", OK, RLONG, 1,},
     {{PACKNUM(161,61,61,SYS_chroot),0},"chroot", OK, RLONG, 1,
      {
@@ -260,16 +286,45 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(111,65,65,-1),0},"getpgrp", OK, RLONG, 0,},
     {{PACKNUM(112,66,66,SYS_setsid),0},"setsid", OK, RLONG, 0,},
     {{PACKNUM(-1,67,67,-1),0},"sigaction", OK, RLONG, 3,
-      /*XXX type: {{1, sizeof(struct old_sigaction), W},
-       *             {2, sizeof(struct old_sigaction), R},}*/
+     {
+         /*XXX type: {{1, sizeof(struct old_sigaction), W},
+          *             {2, sizeof(struct old_sigaction), R},}*/
+         {0, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "sig"},
+         {1, sizeof(void *), SYSARG_INLINED, DRSYS_TYPE_POINTER, .arg_name = "act"},
+         {2, sizeof(void *), SYSARG_INLINED, DRSYS_TYPE_POINTER, .arg_name = "oact"},
+     }
     },
     {{PACKNUM(-1,68,68,-1),0},"sgetmask", OK, RLONG, 0,},
-    {{PACKNUM(-1,69,69,-1),0},"ssetmask", OK, RLONG, 1,},
-    {{PACKNUM(-1,70,70,-1),0},"setreuid16", OK, RLONG, 2,},
-    {{PACKNUM(-1,71,71,-1),0},"setregid16", OK, RLONG, 2,},
-    {{PACKNUM(-1,72,72,-1),0},"sigsuspend", OK, RLONG, 3,},
+    {{PACKNUM(-1,69,69,-1),0},"ssetmask", OK, RLONG, 1,
+     {
+         {0, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "newmask"},
+     }
+    },
+    {{PACKNUM(-1,70,70,-1),0},"setreuid16", OK, RLONG, 2,
+     {
+         {0, sizeof(__kernel_old_uid_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "ruid"},
+         {1, sizeof(__kernel_old_uid_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "euid"},
+     }
+    },
+    {{PACKNUM(-1,71,71,-1),0},"setregid16", OK, RLONG, 2,
+     {
+         {0, sizeof(__kernel_old_gid_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "rgid"},
+         {1, sizeof(__kernel_old_gid_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "egid"},
+     }
+    },
+    {{PACKNUM(-1,72,72,-1),0},"sigsuspend", OK, RLONG, 3,
+     {
+         {0, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "unused1"},
+         {1, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "unused2"},
+         {2, sizeof(unsigned long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "mask"},
+     }
+    },
     {{PACKNUM(-1,73,73,-1),0},"sigpending", OK, RLONG, 1,
-      /*XXX type: {{0, sizeof(old_sigset_t), W},}*/},
+     {
+         /*XXX type: {{0, sizeof(old_sigset_t), W},}*/
+         {0, sizeof(void *), SYSARG_INLINED, DRSYS_TYPE_POINTER, .arg_name = "uset"},
+     }
+    },
     {{PACKNUM(170,74,74,SYS_sethostname),0},"sethostname", OK, RLONG, 2,
      {
          {0, -1, R, .arg_name = "name"},
@@ -282,7 +337,8 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(-1,76,76,-1),0},"old_getrlimit", OK, RLONG, 2,
      {
-         {1, sizeof(struct rlimit), W},
+         {0, sizeof(unsigned int), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "resource"},
+         {1, sizeof(struct rlimit), W, .arg_name = "rlim"},
      }
     },
     {{PACKNUM(98,77,77,SYS_getrusage),0},"getrusage", OK, RLONG, 2,
@@ -303,12 +359,20 @@ syscall_info_t syscall_info[] = {
      }
     },
     {{PACKNUM(-1,80,80,-1),0},"getgroups16", OK, RLONG, 2,
-      /* XXX how encode these: {{1, ARG1 * sizeof(vki_old_gid_t), W},
-       *                          {1, RES * sizeof(vki_old_gid_t), W},}
-       */
+     {
+         /* XXX how encode these: {{1, ARG1 * sizeof(vki_old_gid_t), W},
+          *                          {1, RES * sizeof(vki_old_gid_t), W},}
+          */
+         {0, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "gidsetsize"},
+         {1, sizeof(void *), SYSARG_INLINED, DRSYS_TYPE_POINTER, .arg_name = "grouplist"},
+     }
     },
     {{PACKNUM(-1,81,81,-1),0},"setgroups16", OK, RLONG, 2,
-      /* XXX how encode these:{{1, ARG1 * sizeof(vki_old_gid_t), R},}*/
+     {
+         /* XXX how encode these:{{1, ARG1 * sizeof(vki_old_gid_t), R},}*/
+         {0, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "gidsetsize"},
+         {1, sizeof(void *), SYSARG_INLINED, DRSYS_TYPE_POINTER, .arg_name = "grouplist"},
+     }
     },
     {{PACKNUM(-1,82,82,-1),0},"old_select", OK, RLONG, /*XXX*/},
     {{PACKNUM(88,83,83,-1),0},"symlink", OK, RLONG, 2,
@@ -320,8 +384,8 @@ syscall_info_t syscall_info[] = {
 #if !defined(SYS) && !defined(AARCH64)
     {{PACKNUM(-1,84,84,-1),0},"lstat", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
-         {1, sizeof(struct __old_kernel_stat), W},
+         {0,0, R|CT, CSTRING, .arg_name = "filename"},
+         {1, sizeof(struct __old_kernel_stat), W, .arg_name = "statbuf"},
      }
     },
 #endif
@@ -352,7 +416,12 @@ syscall_info_t syscall_info[] = {
       /*XXX: 3 is optional*/
     },
     {{PACKNUM(-1,89,89,-1),0},"old_readdir", OK, RLONG, 3,
-      /*XXX type: {{1, sizeof(struct old_linux_dirent), W},}*/
+     {
+         /*XXX type: {{1, sizeof(struct old_linux_dirent), W},}*/
+         {0, sizeof(unsigned int), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "fd"},
+         {1, sizeof(void *), SYSARG_INLINED, DRSYS_TYPE_POINTER, .arg_name = "dirent"},
+         {2, sizeof(unsigned int), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "count"},
+     }
     },
     {{PACKNUM(-1,90,90,-1),0},"mmap", OK, RLONG, /*XXX*/},
     {{PACKNUM(11,91,91,SYS_munmap),0},"munmap", OK, RLONG, 2,},
@@ -365,7 +434,13 @@ syscall_info_t syscall_info[] = {
     /* XXX i#822: for framework w/ inlined types we'll need separate x64 entries */
     {{PACKNUM(77,93,93,SYS_ftruncate),0},"ftruncate", OK, RLONG, 2,},
     {{PACKNUM(91,94,94,SYS_fchmod),0},"fchmod", OK, RLONG, 2,},
-    {{PACKNUM(-1,95,95,-1),0},"fchown16", OK, RLONG, 3,},
+    {{PACKNUM(-1,95,95,-1),0},"fchown16", OK, RLONG, 3,
+     {
+         {0, sizeof(unsigned int), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "fd"},
+         {1, sizeof(__kernel_old_uid_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "user"},
+         {2, sizeof(__kernel_old_gid_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "group"},
+     }
+    },
     {{PACKNUM(140,96,96,SYS_getpriority),0},"getpriority", OK, RLONG, 2,},
     {{PACKNUM(141,97,97,SYS_setpriority),0},"setpriority", OK, RLONG, 3,},
     {{PACKNUM(-1,98,98,-1),0},"ni_syscall", OK, RLONG, 0,},
@@ -382,7 +457,11 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(173,101,101,-1),0},"ioperm", OK, RLONG, 3,},
     {{PACKNUM(-1,102,102,-1),0},"socketcall", OK, RLONG, 2,
-      /* special-cased below */
+     {
+         /* special-cased below */
+         {0, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "call"},
+         {1, sizeof(void *), SYSARG_INLINED, DRSYS_TYPE_POINTER, .arg_name = "args"},
+     }
     },
     {{PACKNUM(103,103,103,SYS_syslog),0},"syslog", OK, RLONG, 3,
      {
@@ -402,19 +481,20 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(-1,106,106,-1),0},"newstat", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
-         {1, sizeof(struct stat), W},
+         {0,0, R|CT, CSTRING, .arg_name = "filename"},
+         {1, sizeof(struct stat), W, .arg_name = "statbuf"},
      }
     },
     {{PACKNUM(-1,107,107,-1),0},"newlstat", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
-         {1, sizeof(struct stat), W},
+         {0,0, R|CT, CSTRING, .arg_name = "filename"},
+         {1, sizeof(struct stat), W, .arg_name = "statbuf"},
      }
     },
     {{PACKNUM(-1,108,108,-1),0},"newfstat", OK, RLONG, 2,
      {
-         {1, sizeof(struct stat), W},
+         {0, sizeof(unsigned int), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "fd"},
+         {1, sizeof(struct stat), W, .arg_name = "statbuf"},
      }
     },
     {{PACKNUM(63,109,109,SYS_uname),0},"uname", OK, RLONG, 1,
@@ -426,7 +506,9 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(153,111,111,SYS_vhangup),0},"vhangup", OK, RLONG, 0,},
     {{PACKNUM(-1,112,112,-1),0},"ni_syscall", OK, RLONG, 0,},
     {{PACKNUM(-1,113,113,-1),0},"vm86old", OK, RLONG, 1,
-      /* XXX: ***Missing prototype*** */
+     {
+         {0, sizeof(void *), SYSARG_INLINED, DRSYS_TYPE_POINTER, .arg_name = "user_vm86"},
+     }
     },
     {{PACKNUM(61,114,114,SYS_wait4),0},"wait4", OK, RLONG, 4,
      {
@@ -444,7 +526,12 @@ syscall_info_t syscall_info[] = {
          {0, sizeof(struct sysinfo), W, .arg_name = "info"},
      }
     },
-    {{PACKNUM(-1,117,117,-1),0},"ipc", OK, RLONG, 1, /* special-cased below */ },
+    {{PACKNUM(-1,117,117,-1),0},"ipc", OK, RLONG, 1,
+     {
+         /* special-cased below */
+         {0, sizeof(unsigned int), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "call"},
+     }
+    },
     {{PACKNUM(74,118,118,SYS_fsync),0},"fsync", OK, RLONG, 1,},
     {{PACKNUM(-1,119,119,-1),0},"sigreturn", OK, RLONG, 0},
     {{PACKNUM(56,120,120,SYS_clone),0},"clone", OK, RLONG, 2,
@@ -456,7 +543,7 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(-1,122,122,-1),0},"newuname", OK, RLONG, 1,
      {
-         {0, sizeof(struct new_utsname), W},
+         {0, sizeof(struct new_utsname), W, .arg_name = "name"},
      }
     },
     {{PACKNUM(154,123,123,-1),0},"modify_ldt", OK, RLONG, 3,
@@ -469,7 +556,12 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(10,125,125,SYS_mprotect),0},"mprotect", OK, RLONG, 3,},
     {{PACKNUM(-1,126,126,-1),0},"sigprocmask", OK, RLONG, 3,
-      /*XXX type: {{1, sizeof(old_sigset_t), R}, {2, sizeof(old_sigset_t), W},}*/
+     {
+         /*XXX type: {{1, sizeof(old_sigset_t), R}, {2, sizeof(old_sigset_t), W},}*/
+         {0, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "how"},
+         {1, sizeof(void *), SYSARG_INLINED, DRSYS_TYPE_POINTER, .arg_name = "nset"},
+         {2, sizeof(void *), SYSARG_INLINED, DRSYS_TYPE_POINTER, .arg_name = "oset"},
+     }
     },
     {{PACKNUM(-1,127,127,-1),0},"ni_syscall", OK, RLONG, 0,},
     {{PACKNUM(175,128,128,SYS_init_module),0},"init_module", OK, RLONG, 3,
@@ -491,15 +583,32 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(121,132,132,SYS_getpgid),0},"getpgid", OK, RLONG, 1,},
     {{PACKNUM(81,133,133,SYS_fchdir),0},"fchdir", OK, RLONG, 1,},
-    {{PACKNUM(-1,134,134,-1),0},"bdflush", OK, RLONG, 2,},
+    {{PACKNUM(-1,134,134,-1),0},"bdflush", OK, RLONG, 2,
+     {
+         {0, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "func"},
+         {1, sizeof(long), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "data"},
+     }
+    },
     {{PACKNUM(139,135,135,-1),0},"sysfs", OK, RLONG, 3,},
     {{PACKNUM(135,136,136,SYS_personality),0},"personality", OK, RLONG, 1,},
     {{PACKNUM(-1,137,137,-1),0},"ni_syscall", OK, RLONG, 0,},
-    {{PACKNUM(-1,138,138,-1),0},"setfsuid16", OK, RLONG, 1,},
-    {{PACKNUM(-1,139,139,-1),0},"setfsgid16", OK, RLONG, 1,},
+    {{PACKNUM(-1,138,138,-1),0},"setfsuid16", OK, RLONG, 1,
+     {
+         {0, sizeof(__kernel_old_uid_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "uid"},
+     }
+    },
+    {{PACKNUM(-1,139,139,-1),0},"setfsgid16", OK, RLONG, 1,
+     {
+         {0, sizeof(__kernel_old_gid_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "gid"},
+     }
+    },
     {{PACKNUM(-1,140,140,-1),0},"llseek", OK, RLONG, 5,
      {
-         {3, sizeof(loff_t), W},
+         {0, sizeof(unsigned int), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "fd"},
+         {1, sizeof(unsigned long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "offset_high"},
+         {2, sizeof(unsigned long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "offset_low"},
+         {3, sizeof(loff_t), W, .arg_name = "result"},
+         {4, sizeof(unsigned int), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "whence"},
      }
     },
     {{PACKNUM(78,141,141,-1),0},"getdents", OK, RLONG, 3,
@@ -572,21 +681,48 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(25,163,163,SYS_mremap),0},"mremap", OK, RLONG, 4,
       /* 5th arg is conditional so special-cased below */},
-    {{PACKNUM(-1,164,164,-1),0},"setresuid16", OK, RLONG, 3,},
+    {{PACKNUM(-1,164,164,-1),0},"setresuid16", OK, RLONG, 3,
+     {
+         {0, sizeof(__kernel_old_uid_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "ruid"},
+         {1, sizeof(__kernel_old_uid_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "euid"},
+         {2, sizeof(__kernel_old_uid_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "suid"},
+     }
+    },
     {{PACKNUM(-1,165,165,-1),0},"getresuid16", OK, RLONG, 3,
-      /*XXX type: {{0, sizeof(old_uid_t), W}, {1, sizeof(old_uid_t), W},
-       *             {2, sizeof(old_uid_t), W},}*/
+     {
+         /*XXX type: {{0, sizeof(old_uid_t), W}, {1, sizeof(old_uid_t), W},
+          *             {2, sizeof(old_uid_t), W},}*/
+         {0, sizeof(void *), SYSARG_INLINED, DRSYS_TYPE_POINTER, .arg_name = "ruidp"},
+         {1, sizeof(void *), SYSARG_INLINED, DRSYS_TYPE_POINTER, .arg_name = "euidp"},
+         {2, sizeof(void *), SYSARG_INLINED, DRSYS_TYPE_POINTER, .arg_name = "suidp"},
+     }
     },
     {{PACKNUM(-1,166,166,-1),0},"vm86", OK, RLONG, 2,
-      /* XXX: ***Missing prototype*** */ },
+     {
+         {0, sizeof(unsigned long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "cmd"},
+         {1, sizeof(unsigned long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "arg"},
+     }
+    },
     {{PACKNUM(-1,167,167,-1),0},"ni_syscall", OK, RLONG, 0,},
     {{PACKNUM(7,168,168,-1),0},"poll", OK, RLONG, 3, /* special-cased below */},
     {{PACKNUM(180,169,169,SYS_nfsservctl),0},"nfsservctl", OK, RLONG, 3,
       /* XXX 1, sizeof(struct nfsctl_arg), U, 2, sizeof(void), U, */},
-    {{PACKNUM(-1,170,170,-1),0},"setresgid16", OK, RLONG, 3,},
+    {{PACKNUM(-1,170,170,-1),0},"setresgid16", OK, RLONG, 3,
+     {
+         {0, sizeof(__kernel_old_gid_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "rgid"},
+         {1, sizeof(__kernel_old_gid_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "egid"},
+         {2, sizeof(__kernel_old_gid_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "sgid"},
+     }
+    },
     {{PACKNUM(-1,171,171,-1),0},"getresgid16", OK, RLONG, 3,
-      /*XXX type: {{0, sizeof(old_gid_t), W}, {1, sizeof(old_gid_t), W},
-       * {2, sizeof(old_gid_t), W},}*/},
+     {
+         /*XXX type: {{0, sizeof(old_gid_t), W}, {1, sizeof(old_gid_t), W},
+          * {2, sizeof(old_gid_t), W},}*/
+         {0, sizeof(void *), SYSARG_INLINED, DRSYS_TYPE_POINTER, .arg_name = "rgidp"},
+         {1, sizeof(void *), SYSARG_INLINED, DRSYS_TYPE_POINTER, .arg_name = "egidp"},
+         {2, sizeof(void *), SYSARG_INLINED, DRSYS_TYPE_POINTER, .arg_name = "sgidp"},
+     }
+    },
     {{PACKNUM(157,172,172,SYS_prctl),0},"prctl", OK, RLONG, 1,
       /* special-cased below */},
     {{PACKNUM(15,173,173,SYS_rt_sigreturn),0},"rt_sigreturn", OK, RLONG, 0},
@@ -635,7 +771,9 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(-1,182,182,-1),0},"chown16", OK, RLONG, 3,
      {
-         {0,0, R|CT, CSTRING},
+         {0,0, R|CT, CSTRING, .arg_name = "filename"},
+         {1, sizeof(__kernel_old_uid_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "user"},
+         {2, sizeof(__kernel_old_gid_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "group"},
      }
     },
     {{PACKNUM(79,183,183,SYS_getcwd),0},"getcwd", OK, RLONG, 2,
@@ -675,31 +813,66 @@ syscall_info_t syscall_info[] = {
          {1, sizeof(struct rlimit), W, .arg_name = "rlim"},
      }
     },
-    {{PACKNUM(-1,192,192,-1),0},"mmap2", OK, RLONG, 6,},
-    {{PACKNUM(9,-1,-1,SYS_mmap),0},  "mmap",  OK, RLONG, 6,},
-    {{PACKNUM(-1,193,193,-1),0},"truncate64", OK, RLONG, 2,
+    {{PACKNUM(-1,192,192,-1),0},"mmap2", OK, RLONG, 6,
      {
-         {0,0, R|CT, CSTRING},
+         {0, sizeof(void *), SYSARG_INLINED, DRSYS_TYPE_POINTER, .arg_name = "addr"},
+         {1, sizeof(unsigned long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "len"},
+         {2, sizeof(unsigned long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "prot"},
+         {3, sizeof(unsigned long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "flags"},
+         {4, sizeof(unsigned long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "fd"},
+         {5, sizeof(unsigned long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "pgoff"},
      }
     },
-    {{PACKNUM(-1,194,194,-1),0},"ftruncate64", OK, RLONG, 2,},
+    {{PACKNUM(9,-1,-1,SYS_mmap),0},  "mmap",  OK, RLONG, 6,},
+    /* The 64-bit length is split across two registers.  ARM EABI passes it in
+     * an even register pair (r2:r3) after an unused r1, so we read the pair as
+     * one 8-byte inlined param.  i386 passes it as two plain params
+     * (sys_ia32_[f]truncate64): an 8-byte inlined param there would make us
+     * read a 7th syscall param register, which i386 does not have.
+     */
+    {{PACKNUM(-1,193,193,-1),0},"truncate64", OK, RLONG, 3,
+     {
+#ifdef ARM
+         {0,0, R|CT, CSTRING, .arg_name = "path"},
+         {1, sizeof(reg_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "unused"},
+         {2, sizeof(loff_t), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "length"},
+#else
+         {0,0, R|CT, CSTRING, .arg_name = "filename"},
+         {1, sizeof(unsigned long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "offset_low"},
+         {2, sizeof(unsigned long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "offset_high"},
+#endif
+     }
+    },
+    {{PACKNUM(-1,194,194,-1),0},"ftruncate64", OK, RLONG, 3,
+     {
+         {0, sizeof(unsigned int), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "fd"},
+#ifdef ARM
+         {1, sizeof(reg_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "unused"},
+         {2, sizeof(loff_t), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "length"},
+#else
+         {1, sizeof(unsigned long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "offset_low"},
+         {2, sizeof(unsigned long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "offset_high"},
+#endif
+     }
+    },
 #ifndef X64
     /* XXX i#1013: we'll need our own defs of stat64 for mixed-mode */
     {{PACKNUM(-1,195,195,SYS_stat64),0},"stat64", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
-         {1, sizeof(struct stat64), W},
+         {0,0, R|CT, CSTRING, .arg_name = "filename"},
+         {1, sizeof(struct stat64), W, .arg_name = "statbuf"},
      }
     },
     {{PACKNUM(-1,196,196,SYS_lstat64),0},"lstat64", OK, RLONG, 2,
      {
-         {0,0, R|CT, CSTRING},
-         {1, sizeof(struct stat64), W},
+         {0,0, R|CT, CSTRING, .arg_name = "filename"},
+         {1, sizeof(struct stat64), W, .arg_name = "statbuf"},
      }
     },
     {{PACKNUM(-1,197,197,SYS_fstat64),0},"fstat64", OK, RLONG, 2,
      {
-         {1, sizeof(struct stat64), W,}
+         {0, sizeof(unsigned long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "fd"},
+         {1, sizeof(struct stat64), W, .arg_name = "statbuf"},
      }
     },
 #endif
@@ -764,7 +937,12 @@ syscall_info_t syscall_info[] = {
     },
 
     /*special-cased: 3rd arg not always required*/
-    {{PACKNUM(-1,221,221,-1),0},"fcntl64", OK, RLONG, 2,},
+    {{PACKNUM(-1,221,221,-1),0},"fcntl64", OK, RLONG, 2,
+     {
+         {0, sizeof(unsigned int), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "fd"},
+         {1, sizeof(unsigned int), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "cmd"},
+     }
+    },
     {{PACKNUM(-1,222,222,-1),0},"ni_syscall", OK, RLONG, 0,},
     {{PACKNUM(-1,223,223,-1),0},"ni_syscall", OK, RLONG, 0,},
     {{PACKNUM(186,224,224,SYS_gettid),0},"gettid", OK, RLONG, 0,},
@@ -852,7 +1030,10 @@ syscall_info_t syscall_info[] = {
     {{PACKNUM(200,238,238,SYS_tkill),0},"tkill", OK, RLONG, 2,},
     {{PACKNUM(-1,239,239,-1),0},"sendfile64", OK, RLONG, 4,
      {
-         {2, sizeof(loff_t), W},
+         {0, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "out_fd"},
+         {1, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "in_fd"},
+         {2, sizeof(loff_t), W, .arg_name = "offset"},
+         {3, sizeof(size_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "count"},
      }
     },
     {{PACKNUM(202,240,240,SYS_futex),0},"futex", OK, RLONG, 3,
@@ -955,13 +1136,16 @@ syscall_info_t syscall_info[] = {
     },
     {{PACKNUM(-1,268,266,-1),0},"statfs64", OK, RLONG, 3,
      {
-         {0,0, R|CT, CSTRING},
-         {2, -1, W},
+         {0,0, R|CT, CSTRING, .arg_name = "pathname"},
+         {1, sizeof(size_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "sz"},
+         {2, -1, W, .arg_name = "buf"},
      }
     },
     {{PACKNUM(-1,269,267,-1),0},"fstatfs64", OK, RLONG, 3,
      {
-         {2, -1, W},
+         {0, sizeof(unsigned int), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "fd"},
+         {1, sizeof(size_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "sz"},
+         {2, -1, W, .arg_name = "buf"},
      }
     },
     {{PACKNUM(234,270,268,SYS_tgkill),0},"tgkill", OK, RLONG, 3,},
@@ -971,7 +1155,29 @@ syscall_info_t syscall_info[] = {
          {1,2 * sizeof(struct timeval), R, .arg_name = "utimes"},
      }
     },
-    {{PACKNUM(-1,272,270,-1),0},"fadvise64_64", OK, RLONG, 4,},
+    /* Both 64-bit args are split into 32-bit halves.  ARM reorders the params
+     * (arm_fadvise64_64) so that advice fills r1 and the halves need no padding.
+     * We do not read the halves as 8-byte params: on ARM that would take us past
+     * r6, the last syscall param register (see the truncate64 comment).
+     */
+    {{PACKNUM(-1,272,270,-1),0},"fadvise64_64", OK, RLONG, 6,
+     {
+         {0, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "fd"},
+#ifdef ARM
+         {1, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "advice"},
+         {2, sizeof(unsigned int), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "offset_low"},
+         {3, sizeof(unsigned int), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "offset_high"},
+         {4, sizeof(unsigned int), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "len_low"},
+         {5, sizeof(unsigned int), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "len_high"},
+#else
+         {1, sizeof(unsigned int), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "offset_low"},
+         {2, sizeof(unsigned int), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "offset_high"},
+         {3, sizeof(unsigned int), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "len_low"},
+         {4, sizeof(unsigned int), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "len_high"},
+         {5, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "advice"},
+#endif
+     }
+    },
     {{PACKNUM(-1,273,-1,-1),0},"ni_syscall", OK, RLONG, 0,},
     {{PACKNUM(237,274,319,SYS_mbind),0},"mbind", OK, RLONG, 6,
       /*XXX {{3, VG_ROUNDUP(ARG5, sizeof(UWord))/sizeof(UWord), R,},}*/},
@@ -1088,8 +1294,10 @@ syscall_info_t syscall_info[] = {
     /* XXX i#1013: we'll need our own defs of stat64 for mixed-mode */
     {{PACKNUM(-1,300,327,SYS_fstatat64),0},"fstatat64", OK, RLONG, 4,
      {
-         {1,0, R|CT, CSTRING},
-         {2,sizeof(struct stat64),W},
+         {0, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "dfd"},
+         {1,0, R|CT, CSTRING, .arg_name = "filename"},
+         {2,sizeof(struct stat64),W, .arg_name = "statbuf"},
+         {3, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "flag"},
      }
     },
 #endif
@@ -1433,69 +1641,76 @@ syscall_info_t syscall_info[] = {
     /* ARM-only */
     {{PACKNUM(-1,-1,271,-1),0},"pciconfig_iobase", OK, RLONG, 3,
      {
-         {0, sizeof(long), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT},
-         {1, sizeof(long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT},
-         {2, sizeof(long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT},
+         {0, sizeof(long), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "which"},
+         {1, sizeof(long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "bus"},
+         {2, sizeof(long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "dfn"},
      }
     },
     {{PACKNUM(-1,-1,272,-1),0},"pciconfig_read", OK, RLONG, 5,
      {
-         {0, sizeof(long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT},
-         {1, sizeof(long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT},
-         {2, sizeof(long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT},
-         {3, sizeof(long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT},
-         {4, -3, W},
+         {0, sizeof(long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "bus"},
+         {1, sizeof(long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "dfn"},
+         {2, sizeof(long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "off"},
+         {3, sizeof(long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "len"},
+         {4, -3, W, .arg_name = "buf"},
      }
     },
     {{PACKNUM(-1,-1,273,-1),0},"pciconfig_write", OK, RLONG, 5,
      {
-         {0, sizeof(long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT},
-         {1, sizeof(long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT},
-         {2, sizeof(long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT},
-         {3, sizeof(long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT},
-         {4, -3, R},
+         {0, sizeof(long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "bus"},
+         {1, sizeof(long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "dfn"},
+         {2, sizeof(long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "off"},
+         {3, sizeof(long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "len"},
+         {4, -3, R, .arg_name = "buf"},
      }
     },
     {{PACKNUM(-1,-1,289,-1),0},"send", OK, RLONG, 4,
      {
          /* Seems to have same 1st 4 args of sendto */
-         {1, -2, R},
+         {0, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "fd"},
+         {1, -2, R, .arg_name = "buff"},
+         {2, sizeof(size_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "len"},
+         {3, sizeof(unsigned int), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "flags"},
      }
     },
     {{PACKNUM(-1,-1,291,-1),0},"recv", OK, RLONG, 4,
      {
          /* Seems to have same 1st 4 args of recvfrom */
-         {1, -2, W},
+         {0, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "fd"},
+         {1, -2, W, .arg_name = "ubuf"},
+         {2, sizeof(size_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "size"},
+         {3, sizeof(unsigned int), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "flags"},
      }
     },
     {{PACKNUM(-1,-1,0x0f0001,-1),0},"breakpoint", OK, RLONG, 1,
      {
          /* Return value is this param: */
-         {0, sizeof(reg_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT},
+         {0, sizeof(reg_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "result"},
      }
     },
     {{PACKNUM(-1,-1,0x0f0002,-1),0},"cacheflush", OK, RLONG, 3,
      {
-         {0, sizeof(void *), SYSARG_INLINED, DRSYS_TYPE_POINTER},
-         {1, sizeof(long), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT},
-         {2, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT},
+         /* arm_syscall() calls do_cache_op(start, end, flags). */
+         {0, sizeof(void *), SYSARG_INLINED, DRSYS_TYPE_POINTER, .arg_name = "start"},
+         {1, sizeof(void *), SYSARG_INLINED, DRSYS_TYPE_POINTER, .arg_name = "end"},
+         {2, sizeof(int), SYSARG_INLINED, DRSYS_TYPE_SIGNED_INT, .arg_name = "flags"},
      }
     },
     {{PACKNUM(-1,-1,0x0f0003,-1),0},"usr26", OK, RLONG, 1,
      {
          /* Return value is this param: */
-         {0, sizeof(reg_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT},
+         {0, sizeof(reg_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "result"},
      }
     },
     {{PACKNUM(-1,-1,0x0f0004,-1),0},"usr32", OK, RLONG, 1,
      {
          /* Return value is this param: */
-         {0, sizeof(reg_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT},
+         {0, sizeof(reg_t), SYSARG_INLINED, DRSYS_TYPE_UNSIGNED_INT, .arg_name = "result"},
      }
     },
     {{PACKNUM(-1,-1,0x0f0005,-1),0},"settls", OK, RLONG, 1,
      {
-         {0, sizeof(void *), SYSARG_INLINED, DRSYS_TYPE_POINTER},
+         {0, sizeof(void *), SYSARG_INLINED, DRSYS_TYPE_POINTER, .arg_name = "tls"},
      }
     },
 #endif
