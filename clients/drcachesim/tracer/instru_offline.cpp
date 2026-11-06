@@ -62,6 +62,9 @@ void *(*offline_instru_t::user_load_)(module_data_t *module, int seg_idx);
 int (*offline_instru_t::user_print_)(void *data, char *dst, size_t max_len);
 void (*offline_instru_t::user_free_)(void *data);
 std::atomic<uintptr_t> offline_instru_t::vdso_modbase_;
+#ifdef UNIX
+drvector_t offline_instru_t::writable_segments_;
+#endif
 
 // This constructor is for use in post-processing when we just need the
 // elision utility functions.
@@ -95,6 +98,11 @@ offline_instru_t::offline_instru_t(
     // Ensure every compiler is packing our struct how we want:
     DR_ASSERT(sizeof(offline_entry_t) == 8);
 
+#ifdef UNIX
+    // Hold the vector's lock explicitly while searching or appending.
+    bool vector_ok = drvector_init(&writable_segments_, 0, false, nullptr);
+    DR_ASSERT(vector_ok);
+#endif
     res = drmodtrack_add_custom_data(load_custom_module_data, print_custom_module_data,
                                      NULL, free_custom_module_data);
     DR_ASSERT(res == DRCOVLIB_SUCCESS);
@@ -183,6 +191,10 @@ offline_instru_t::~offline_instru_t()
 
     drcovlib_status_t res = drmodtrack_exit();
     DR_ASSERT(res == DRCOVLIB_SUCCESS);
+#ifdef UNIX
+    if (!drvector_delete(&writable_segments_))
+        DR_ASSERT(false);
+#endif
     drmgr_exit();
 }
 
@@ -208,6 +220,23 @@ offline_instru_t::load_custom_module_data(module_data_t *module, int seg_idx)
         vdso_modbase_.store(reinterpret_cast<uintptr_t>(module->start),
                             std::memory_order_release);
     }
+#ifdef UNIX
+    const module_segment_data_t &segment = module->segments[seg_idx];
+    if (TESTANY(segment.prot, DR_MEMPROT_WRITE)) {
+        // Keep these entries until exit, conservatively recording encodings if a
+        // segment base is reused. A writable segment may contain generated code
+        // even if its permissions are later changed to read-only or executable.
+        drvector_lock(&writable_segments_);
+        uint i;
+        for (i = 0; i < writable_segments_.entries; ++i) {
+            if (writable_segments_.array[i] == segment.start)
+                break;
+        }
+        if (i == writable_segments_.entries)
+            drvector_append(&writable_segments_, segment.start);
+        drvector_unlock(&writable_segments_);
+    }
+#endif
     if (user_data != nullptr) {
         void *alloc = dr_global_alloc(sizeof(custom_module_data_t));
         return new (alloc) custom_module_data_t(nullptr, 0, user_data);
@@ -612,20 +641,36 @@ offline_instru_t::record_instr_encodings(void *drcontext, app_pc tag_pc,
 }
 
 bool
-offline_instru_t::does_pc_require_encoding(void *drcontext, app_pc pc, uint *modidx_out,
-                                           app_pc *modbase_out)
+offline_instru_t::does_pc_require_encoding(void *drcontext, app_pc pc)
 {
-    uint modidx;
-    app_pc modbase;
-    bool res = drmodtrack_lookup(drcontext, pc, &modidx, &modbase) != DRCOVLIB_SUCCESS ||
-        // We treat the VDSO as generated code, storing its encodings.
-        reinterpret_cast<uintptr_t>(modbase) ==
-            vdso_modbase_.load(std::memory_order_acquire);
-    if (modidx_out != nullptr)
-        *modidx_out = modidx;
-    if (modbase_out != nullptr)
-        *modbase_out = modbase;
-    return res;
+    // Code that came from an unmodified module can be looked up later so we don't need to
+    // record the encoding. Anything else we do.
+    app_pc segbase = nullptr;
+    if (drmodtrack_lookup_segment(drcontext, pc, nullptr, &segbase) != DRCOVLIB_SUCCESS) {
+        return true;
+    }
+
+    // We treat the VDSO as generated code, storing its encodings.
+    if (reinterpret_cast<uintptr_t>(segbase) ==
+        vdso_modbase_.load(std::memory_order_acquire)) {
+        return true;
+    }
+#ifdef UNIX
+    // Look for segments that were writable when loaded and assume they have been
+    // modified.
+    bool is_writable_segment = false;
+    drvector_lock(&writable_segments_);
+    for (uint i = 0; i < writable_segments_.entries; ++i) {
+        if (writable_segments_.array[i] == segbase) {
+            is_writable_segment = true;
+            break;
+        }
+    }
+    drvector_unlock(&writable_segments_);
+    return is_writable_segment;
+#else
+    return false;
+#endif
 }
 
 int
@@ -638,10 +683,14 @@ offline_instru_t::insert_save_pc(void *drcontext, instrlist_t *ilist, instr_t *w
     app_pc modbase;
     uint modidx;
     uint64_t modoffs;
-    if (!does_pc_require_encoding(drcontext, pc, &modidx, &modbase)) {
-        // TODO i#2062: We need to also identify modified library code and record
+    if (!per_block->record_encoding) {
+        drcovlib_status_t res = drmodtrack_lookup(drcontext, pc, &modidx, &modbase);
+        DR_ASSERT(res == DRCOVLIB_SUCCESS);
+        // TODO i#2062: We need to identify all modified library code and record
         // its encodings.  The plan is to augment drmodtrack to track this for us;
-        // for now we will incorrectly use the original bits in the trace.
+        // for now we only identify library code that was writable when loaded and assume
+        // it has been modified. For library code that is made writable and modified later
+        // we will incorrectly use the original bits in the trace.
         //
         // We put the ARM vs Thumb mode into the modoffs to ensure proper decoding.
         modoffs = dr_app_pc_as_jump_target(instr_get_isa_mode(where), pc) - modbase;
@@ -1012,13 +1061,35 @@ offline_instru_t::bb_analysis(void *drcontext, void *tag, void **bb_field,
     identify_elidable_addresses(drcontext, ilist, OFFLINE_FILE_VERSION,
                                 memref_needs_full_info);
 
-    if (does_pc_require_encoding(drcontext, tag_pc, nullptr, nullptr)) {
+    // A block can cross from unmodified module code into a writable segment.
+    // Record the whole block if any of its instructions needs an encoding, and
+    // use the same decision for every PC entry, including when filtering.
+    per_block->record_encoding = does_pc_require_encoding(drcontext, tag_pc);
+    const ptr_uint_t page_size = static_cast<ptr_uint_t>(dr_page_size());
+    const ptr_uint_t page_mask = ~(page_size - 1);
+    const ptr_uint_t first_page_base = reinterpret_cast<ptr_uint_t>(tag_pc) & page_mask;
+    instr_t *last_app = instrlist_last_app(ilist);
+    if (last_app != nullptr) {
+        app_pc last_byte_of_block =
+            instr_get_app_pc(last_app) + instr_length(drcontext, last_app) - 1;
+        const ptr_uint_t last_page_base =
+            reinterpret_cast<ptr_uint_t>(last_byte_of_block) & page_mask;
+        for (ptr_uint_t pc = first_page_base + page_size;
+             pc <= last_page_base && !per_block->record_encoding; pc += page_size) {
+            per_block->record_encoding =
+                does_pc_require_encoding(drcontext, reinterpret_cast<app_pc>(pc));
+        }
+    }
+
+    if (per_block->record_encoding) {
         // For (unmodified) library code we do not need to record encodings as we
         // rely on access to the binary during post-processing.
         //
-        // TODO i#2062: We need to also identify modified library code and record
+        // TODO i#2062: We need to identify all modified library code and record
         // its encodings.  The plan is to augment drmodtrack to track this for us;
-        // for now we will incorrectly use the original bits in the trace.
+        // for now we only identify library code that was writable when loaded and assume
+        // it has been modified. For library code that is made writable and modified later
+        // we will incorrectly use the original bits in the trace.
         record_instr_encodings(drcontext, tag_pc, per_block, ilist);
     }
 }
