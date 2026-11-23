@@ -1,7 +1,7 @@
 # **********************************************************
 # Copyright (c) 2010-2026 Google, Inc.    All rights reserved.
 # Copyright (c) 2009-2010 VMware, Inc.    All rights reserved.
-# Copyright (c) 2016-2023 ARM Limited.    All rights reserved.
+# Copyright (c) 2016-2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
 # Copyright (c) 2026 Meta Platforms, Inc. All rights reserved.
 # **********************************************************
 
@@ -4517,6 +4517,24 @@ if (BUILD_CLIENTS)
       if (X64)
         torunonly_drcacheoff(fork-multithread linux.fork-multithread ""
           "@-tool@basic_counts" "")
+      endif ()
+    endif ()
+
+    if (AARCH64)
+      # Test astf_writer.
+      torunonly_drcacheoff(astf_writer ${ci_shared_app} "" "@-tool@astf_writer@-cpu_scheduling" "")
+
+      # Test astf_writer with multi-threaded app.
+      torunonly_drcacheoff(astf_writer_multi_thread pthreads.pthreads_exit "" "@-tool@astf_writer@-cpu_scheduling" "")
+
+      if (proc_supports_sve)
+        # Test astf_writer with scatter/gather instructions.
+        torunonly_drcacheoff(astf_writer_scattergather allasm_scattergather "" "@-tool@astf_writer" "")
+        unset(tool.drcacheoff.astf_writer_scattergather_rawtemp) # use preprocessor on template file.
+        set(tool.drcacheoff.astf_writer_scattergather_runsve 1)
+        if (proc_supports_sve2)
+          set(tool.drcacheoff.astf_writer_scattergather_runsve2 1)
+        endif ()
       endif ()
     endif ()
 

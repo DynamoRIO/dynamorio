@@ -1,5 +1,6 @@
 # **********************************************************
 # Copyright (c) 2020-2026 Google, Inc.  All rights reserved.
+# Copyright 2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
 # **********************************************************
 
 # Redistribution and use in source and binary forms, with or without
@@ -83,7 +84,7 @@ jobs:
         sudo apt-get -y install doxygen vera++ g++-aarch64-linux-gnu \
           qemu-user qemu-user-binfmt clang-format-21
         sudo add-apt-repository 'deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports focal main'
-        apt download libunwind8:arm64 libunwind-dev:arm64 liblzma5:arm64 \
+        apt download libunwind8:arm64 libunwind-dev:arm64 liblzma-dev:arm64 \
           zlib1g:arm64 zlib1g-dev:arm64 libsnappy1v5:arm64 libsnappy-dev:arm64 \
           liblz4-1:arm64 liblz4-dev:arm64 libzstd1:arm64 libzstd-dev:arm64
         mkdir ../extract

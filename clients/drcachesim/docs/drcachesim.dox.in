@@ -290,10 +290,11 @@ tools can also be created, as described in \ref sec_drcachesim_newtool.
 - \ref sec_tool_invariant_checker
 - \ref sec_tool_syscall_mix
 - \ref sec_tool_record_filter
+- \ref sec_astf_writer
 
 \section sec_tool_cache_sim Cache Simulator
 
-This is the default tool.  Here is an exmample of running it on an offline trace:
+This is the default tool. Here is an example of running it on an offline trace:
 \code
 $ bin64/drrun -t drmemtrace -offline -- ~/test/pi_estimator
 Estimation of pi is 3.142425985001098
@@ -1000,6 +1001,73 @@ $ bin64/drrun -t drmemtrace -indir newdir -tool basic_counts
            0 total function return value markers
 ...
 \endcode
+
+\section sec_astf_writer ASTF Writer
+
+The Arm Architectural Structured Trace Format is a modular trace format, designed and
+maintained by Arm Ltd, to capture workloads that run on Arm AArch64 architectures.
+ASTF traces can be fed into a number of analyis tools to find and eliminate
+bottlenecks in workloads.
+
+The ASTF specification can be found <a href="https://support.arm.com/documentation/107637/latest/">here</a>.
+
+ASTF support is intended for developers working on AArch64 who already have access
+to ASTF tools like trcheck and trprint.
+
+The astf_writer tool is used to convert AArch64 based drmemtrace traces to ASTF
+Basic level traces, normally re-creating the original CPU mapping from the
+original application. Alternatively, drcachesim's CPU scheduling can be used to
+remap the application on a specified number of CPUs, though this is not
+recommended as experiments in the past have shown this results in high
+context switching side-effects.
+
+--- USAGE ---
+
+Having generated your drmemtrace, go into the output drmemtrace.app_name.&lt;PID&gt;.XXXX.dir
+directory and execute the following command, assuming that the DynamoRIO build
+bin64 directory is in your path, to convert the entire trace, using the original
+CPU assignments:
+\code
+$ drrun -t drmemtrace -indir . -tool astf_writer -cpu_scheduling
+\endcode
+This will generate a drmemtrace.cpu%03d.basic.gz.astf for each CPU present in
+the drmemtrace.
+
+Alternatively, -cpu_scheduling can be omitted and -cores <i>n</i> can be specified
+to use drcachesim's CPU scheduling algorithm on <i>n</i> cores. This is not
+recommended in the general case, however, this can be used to create <i>n</i>
+individual traces, for example to create an ASTF trace of just one individual
+thread and ignoring its original migrations between CPUs.
+
+The astf_writer also supports the -skip_refs and -sim_refs arguments. Note that
+skip_refs may skip more memrefs than requested as it will skip until the next
+timestamp seen in the drmemtrace. This is so astf_writer can know what CPU the
+current thread is executing on.
+
+The astf_writer has the option -astf_max_compression. This makes astf_writer use
+slower (2-2.5x), CPU- and memory- intensive LZMA compression instead of Zlib,
+which can be useful when tight on disk space (but can consume up to 1GB/CPU of
+memory for writing a trace).
+
+The astf_writer has an option -astf_workaround_pc. This option should be combined
+with a 64 bit program counter and allows repeated PC discontinuities in a trace
+that happen at the same PC to be worked around. When a PC has been specified with
+that option, if a discontinuity happens at that PC, the astf_writer will insert
+an additional context record to reset the PC flow. This option should be used
+carefully, and only when this issue occurs only a handful of times in a trace, as
+it is not actually solving the problem, it is simply to force a compliant ASTF
+stream.
+
+The astf_writer implementation contains several configurable workarounds for
+other issues which have been encountered in the past when converting drmemtrace
+traces to ASTF. These workarounds can be configured by \#define's in the
+astf_writer.cpp source file. Two of these workaround are turned on by default
+as they have proved to be useful with certain workloads. See the comments at the
+top of the file as to what each of the workarounds do.
+
+When the astf_writer completes, it prints some per-cpu and aggregated statistics
+of events encountered while converting the trace. It also prints a heartbeat
+message every 2500 drmemtrace timestamp records to report progress.
 
 ****************************************************************************
 \page google_workload_traces Google Workload Traces (Version 2)

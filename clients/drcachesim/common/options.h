@@ -1,5 +1,6 @@
 /* **********************************************************
  * Copyright (c) 2015-2026 Google, Inc.  All rights reserved.
+ * Copyright 2019, 2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
  * **********************************************************/
 
 /*
@@ -50,6 +51,7 @@
 #define SYSCALL_MIX "syscall_mix"
 #define VIEW "view"
 #define FUNC_VIEW "func_view"
+#define ASTF_WRITER "astf_writer"
 #define INVARIANT_CHECKER "invariant_checker"
 #define SCHEDULE_STATS "schedule_stats"
 #define RECORD_FILTER "record_filter"
@@ -216,6 +218,8 @@ extern dynamorio::droption::droption_t<unsigned int> op_miss_count_threshold;
 extern dynamorio::droption::droption_t<double> op_miss_frac_threshold;
 extern dynamorio::droption::droption_t<double> op_confidence_threshold;
 extern dynamorio::droption::droption_t<bool> op_enable_drstatecmp;
+extern dynamorio::droption::droption_t<uint64_t> op_astf_workaround_pc;
+extern dynamorio::droption::droption_t<bool> op_astf_max_compression;
 #ifdef BUILD_PT_TRACER
 extern dynamorio::droption::droption_t<bool> op_enable_kernel_tracing;
 extern dynamorio::droption::droption_t<bool> op_skip_kcore_dump;

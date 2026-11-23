@@ -1,5 +1,6 @@
 /* **********************************************************
  * Copyright (c) 2021-2025 Google, LLC  All rights reserved.
+ * Copyright 2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
  * **********************************************************/
 
 /*
@@ -188,7 +189,8 @@ gen_exit(memref_tid_t tid)
 std::vector<memref_t>
 add_encodings_to_memrefs(instrlist_t *ilist,
                          std::vector<memref_with_IR_t> &memref_instr_vec,
-                         addr_t base_addr, bool skip_encoding = false)
+                         addr_t base_addr, bool skip_encoding = false,
+                         bool set_raw_bits = false)
 {
     static const int MAX_DECODE_SIZE = 2048;
     byte decode_buf[MAX_DECODE_SIZE];
@@ -201,7 +203,7 @@ add_encodings_to_memrefs(instrlist_t *ilist,
     assert(pc <= decode_buf + sizeof(decode_buf));
     std::vector<memref_t> memrefs = {};
     addr_t next_indirect_branch_target = 0;
-    for (auto pair : memref_instr_vec) {
+    for (auto &pair : memref_instr_vec) {
         bool skip = false;
         if (type_is_instr(pair.memref.instr.type)) {
             assert(pair.instr != nullptr);
@@ -217,6 +219,9 @@ add_encodings_to_memrefs(instrlist_t *ilist,
             if (!skip_encoding) {
                 memcpy(pair.memref.instr.encoding, &decode_buf[offset], instr_size);
                 pair.memref.instr.encoding_is_new = true;
+                if (set_raw_bits)
+                    instr_set_raw_bits(pair.instr, pair.memref.instr.encoding,
+                                       instr_size);
             }
         } else if (pair.memref.marker.type == TRACE_TYPE_MARKER) {
             if (pair.memref.marker.marker_type == TRACE_MARKER_TYPE_BRANCH_TARGET) {

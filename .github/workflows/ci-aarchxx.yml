@@ -1,6 +1,6 @@
 # **********************************************************
 # Copyright (c) 2020-2025 Google, Inc.  All rights reserved.
-# Copyright (c) 2023 Arm Limited        All rights reserved.
+# Copyright 2023, 2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
 # **********************************************************
 
 # Redistribution and use in source and binary forms, with or without
@@ -99,6 +99,7 @@ jobs:
             openssl \
             python3 \
             vera++ \
+            liblzma-dev \
             zlib1g-dev
 
       - name: Install gh
