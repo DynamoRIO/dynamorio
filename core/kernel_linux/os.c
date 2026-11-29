@@ -48,8 +48,11 @@ DR_API file_t our_stdin = 0;
 DR_API file_t our_stdout = 1;
 DR_API file_t our_stderr = 2;
 
+/* The kernel has no vsyscall page to hook, so these all stay NULL. */
+app_pc vsyscall_page_start = NULL;
 app_pc vsyscall_syscall_end_pc = NULL;
 app_pc vsyscall_sysenter_return_pc = NULL;
+app_pc vsyscall_sysenter_displaced_pc = NULL;
 
 static bool heap_already_reserved = false;
 static int num_online_processors = 0;
@@ -69,35 +72,6 @@ assert_not_ported(const char *file, int line, const char *func)
     os_terminate(NULL, 0);
 #endif
 }
-
-#ifdef DEBUG
-/* Verifies that segment accesses through os_tls_offset() and C accesses through the
- * CPU-local state pointer reach the same memory, in both directions.
- */
-static void
-check_tls_segment_mapping(void)
-{
-    local_state_extended_t *ls = get_local_state_extended();
-    /* Lowest and highest pointer-sized slots that generated code accesses:
-     * the first register spill slot and the last IBL hashtable pointer.
-     */
-    const ushort first = TLS_REG0_SLOT;
-    const ushort last = TLS_TABLE_SLOT(IBL_BRANCH_TYPE_END - 1);
-    ptr_uint_t *first_slot = (ptr_uint_t *)((byte *)ls + first);
-    ptr_uint_t *last_slot = (ptr_uint_t *)((byte *)ls + last);
-    const ptr_uint_t sentinel1 = 0xdecafbadcafef00d;
-    const ptr_uint_t sentinel2 = 0x0123456789abcdef;
-
-    *first_slot = sentinel1;
-    ASSERT((ptr_uint_t)d_r_get_tls(os_tls_offset(first)) == sentinel1);
-
-    d_r_set_tls(os_tls_offset(last), (void *)sentinel2);
-    ASSERT(*last_slot == sentinel2);
-
-    *first_slot = 0;
-    *last_slot = 0;
-}
-#endif
 
 void
 d_r_os_init(void)
@@ -123,18 +97,30 @@ d_r_os_init(void)
     }
 #ifdef X86
     /* Generated code accesses local state as gs:[disp32] off the kernel's per-CPU base.
-     * TODO i#8021: Move x86-specific TLS code to an arch-specific file when AArch64
-     * support starts.
+     * TODO i#8021: Move arch-specific TLS code to arch-specific files.
      */
     tls_local_state_seg_offs = kernel_get_cpu_local_state_segment_offset();
-#else
-    ASSERT_NOT_PORTED(false);
-#endif
     /* Ensures os_tls_offset() cannot overflow. */
     ASSERT(tls_local_state_seg_offs <= INT_MAX - (int)sizeof(local_state_extended_t));
+#elif defined(AARCH64)
+    /* AArch64 has no segment addressing, so offsets are from the local-state base. */
+    tls_local_state_seg_offs = 0;
+#else
+#    error "Unsupported architecture"
+#endif
     os_state_ready = true;
-    DOCHECK(1, { check_tls_segment_mapping(); });
 }
+
+#ifdef AARCH64
+/* Returns this CPU's TLS slot at tls_offs. Callers must keep preemption disabled. */
+static void **
+local_state_slot(int tls_offs)
+{
+    ASSERT(tls_offs >= 0 &&
+           (size_t)tls_offs <= sizeof(local_state_extended_t) - sizeof(void *));
+    return (void **)((byte *)kernel_get_cpu_local_state() + tls_offs);
+}
+#endif
 
 void *
 d_r_get_tls(int tls_offs)
@@ -147,9 +133,10 @@ d_r_get_tls(int tls_offs)
                  : "r"((ptr_int_t)tls_offs)
                  : "memory");
     return value;
+#elif defined(AARCH64)
+    return *local_state_slot(tls_offs);
 #else
-    ASSERT_NOT_PORTED(false);
-    return NULL;
+#    error "Unsupported architecture"
 #endif
 }
 
@@ -162,8 +149,10 @@ d_r_set_tls(int tls_offs, void *value)
                  :
                  : "r"(value), "r"((ptr_int_t)tls_offs)
                  : "memory");
+#elif defined(AARCH64)
+    *local_state_slot(tls_offs) = value;
 #else
-    ASSERT_NOT_PORTED(false);
+#    error "Unsupported architecture"
 #endif
 }
 
@@ -219,8 +208,8 @@ os_get_app_tls_reg_offset(reg_id_t reg)
 thread_id_t
 d_r_get_thread_id(void)
 {
-    /* kernel_get_cpu_id is reentrant and fast because it just reads
-     * gs:[&per_cpu_var(cpu_number)].
+    /* kernel_get_cpu_id is reentrant and fast because it just reads the per-CPU
+     * cpu_number variable.
      * Avoid INVALID_THREAD_ID (0) which is used for unowned locks by returning CPU ID
      * plus one.
      *
@@ -312,6 +301,14 @@ create_event(void)
     event_t e = (event_t)global_heap_alloc(sizeof(linux_event_t) HEAPACCT(ACCT_OTHER));
     e->signaled = 0;
     e->broadcast = false;
+    return e;
+}
+
+event_t
+create_broadcast_event(void)
+{
+    event_t e = create_event();
+    e->broadcast = true;
     return e;
 }
 
@@ -595,6 +592,31 @@ is_readable_without_exception_query_os_noblock(byte *pc, size_t size)
     return kernel_is_readable_without_fault(pc, size);
 }
 
+bool
+safe_read_ex(const void *base, size_t size, void *out_buf, size_t *bytes_read)
+{
+    STATS_INC(num_safe_reads);
+
+    size_t ret = kernel_read_without_fault(base, size, out_buf);
+    if (bytes_read != NULL) {
+        *bytes_read = ret;
+    }
+
+    return ret == size;
+}
+
+bool
+d_r_safe_read(const void *base, size_t size, void *out_buf)
+{
+    return safe_read_ex(base, size, out_buf, NULL);
+}
+
+bool
+is_user_address(byte *pc)
+{
+    return kernel_is_user_address(pc);
+}
+
 void
 all_memory_areas_lock(void)
 {
@@ -608,7 +630,7 @@ all_memory_areas_unlock(void)
 }
 
 void
-update_all_memory_areas(app_pc start, app_pc end, uint prot, int type)
+update_all_memory_areas(app_pc start, app_pc end, uint prot, int type, bool is_shared)
 {
     /* No-op in kernel mode. */
 }
@@ -627,12 +649,74 @@ _Static_assert(KERNEL_MEMPROT_READ == MEMPROT_READ, "KERNEL_MEMPROT_READ mismatc
 _Static_assert(KERNEL_MEMPROT_WRITE == MEMPROT_WRITE, "KERNEL_MEMPROT_WRITE mismatch");
 _Static_assert(KERNEL_MEMPROT_EXEC == MEMPROT_EXEC, "KERNEL_MEMPROT_EXEC mismatch");
 
+/* Reports the page containing |pc|.  Fails for a user address. */
+bool
+query_memory_ex_from_os(const byte *pc, DR_PARAM_OUT dr_mem_info_t *info)
+{
+    kernel_memory_region_t region;
+    info->is_shared = false;
+    if (!kernel_query_memory(pc, &region)) {
+        info->type = DR_MEMTYPE_ERROR;
+        return false;
+    }
+    info->base_pc = region.base;
+    info->size = region.size;
+    info->prot = region.prot;
+    /* XXX i#8021: Mapped memory is always reported as data, never as an image. */
+    info->type = region.prot == 0 ? DR_MEMTYPE_FREE : DR_MEMTYPE_DATA;
+    return true;
+}
+
+/* Like query_memory_ex_from_os(), but also fails if nothing is mapped at |pc|. */
+bool
+get_memory_info_from_os(const byte *pc, byte **base_pc, size_t *size,
+                        uint *prot /* OUT optional, returns MEMPROT_* value */)
+{
+    dr_mem_info_t info;
+    if (!query_memory_ex_from_os(pc, &info) || info.type == DR_MEMTYPE_FREE) {
+        return false;
+    }
+    if (base_pc != NULL) {
+        *base_pc = info.base_pc;
+    }
+    if (size != NULL) {
+        *size = info.size;
+    }
+    if (prot != NULL) {
+        *prot = info.prot;
+    }
+    return true;
+}
+
+/* There is no memory cache in the kernel build, so the queries below are the same as
+ * their "from_os" counterparts.
+ */
+bool
+query_memory_ex(const byte *pc, DR_PARAM_OUT dr_mem_info_t *info)
+{
+    return query_memory_ex_from_os(pc, info);
+}
+
+bool
+query_memory_cur_base(const byte *pc, DR_PARAM_OUT dr_mem_info_t *info)
+{
+    return query_memory_ex_from_os(pc, info);
+}
+
+bool
+get_memory_info(const byte *pc, byte **base_pc, size_t *size,
+                uint *prot /* OUT optional, returns MEMPROT_* value */)
+{
+    return get_memory_info_from_os(pc, base_pc, size, prot);
+}
+
 static void
 find_dynamo_library_vm_areas_callback(const kernel_memory_region_t *region, void *arg)
 {
     int *count = (int *)arg;
     add_dynamo_vm_area(region->base, region->base + region->size, region->prot,
-                       true /*image*/ _IF_DEBUG(get_dynamorio_library_path()));
+                       true /*image*/,
+                       /*is_shared=*/false _IF_DEBUG(get_dynamorio_library_path()));
     (*count)++;
 }
 
@@ -648,8 +732,9 @@ static void
 find_executable_vm_areas_callback(const kernel_memory_region_t *region, void *arg)
 {
     int *count = (int *)arg;
-    if (app_memory_allocation(NULL, region->base, region->size, region->prot,
-                              false /*!image*/ _IF_DEBUG("find_executable_vm_areas"))) {
+    if (app_memory_allocation(
+            NULL, region->base, region->size, region->prot, false /*!image*/,
+            /*is_shared=*/false _IF_DEBUG("find_executable_vm_areas"))) {
         (*count)++;
     }
 }
@@ -679,6 +764,22 @@ get_timer_frequency(void)
     return kernel_get_timestamp_counter_khz();
 }
 
+#ifdef AARCH64
+bool
+get_cache_line_size(DR_PARAM_OUT size_t *dcache_line_size,
+                    DR_PARAM_OUT size_t *icache_line_size)
+{
+    kernel_get_cache_line_sizes(dcache_line_size, icache_line_size);
+    return true;
+}
+
+void
+clear_icache(void *beg, void *end)
+{
+    kernel_flush_icache_range(beg, end);
+}
+#endif
+
 uint
 query_time_seconds(void)
 {
@@ -705,9 +806,7 @@ query_time_micros(void)
 uint
 os_random_seed(void)
 {
-    uint64 cycles;
-    RDTSC_LL(cycles);
-    return (uint)cycles;
+    return kernel_get_random_u32();
 }
 
 bool
@@ -806,26 +905,22 @@ os_check_option_compatibility(void)
         changed_options = true;
     }
 
-    /* SMP takeover requires CPUs to initialize and enter DR concurrently; the
+    /* SMP takeover requires CPUs to enter DR concurrently; the
      * global single-thread-in-DR mode would serialize them.
      */
     FORCE_OPTION_VALUE(single_thread_in_DR, false);
 
-    /* The kernel interrupt path only supports CPU-private fragments. Shared-fragment
-     * unlinking and state-reconstruction races have not been addressed.
-     * XXX i#8116: This is a temporary restriction. We want CPU-shared fragments in the
-     * future, which requires revisiting interrupt patching, unlink/relink coordination
-     * across CPUs, and TLS bootstrapping at kernel entry points.
+    /* Fragments are always shared across CPUs. A task interrupted or preempted in the
+     * code cache can resume on another CPU, where a pointer into a CPU-private cache
+     * would be invalid.
+     * XXX i#8116: Shared-fragment unlinking and state reconstruction on the interrupt
+     * path, unlink/relink coordination across CPUs, and TLS bootstrapping at kernel
+     * entry points have not been addressed.
      */
-    FORCE_OPTION_VALUE(shared_bbs, false);
-
-    /* Coarse units require shared BBs and would otherwise re-enable them during
-     * recursive compatibility checking.
-     */
-    FORCE_OPTION_VALUE(coarse_units, false);
-
-    /* Shared traces have the same unsupported interrupt-handling races. */
-    FORCE_OPTION_VALUE(shared_traces, false);
+    FORCE_OPTION_VALUE(shared_bbs, true);
+    /* Disabling traces, which is the default on AArch64, turns -shared_traces off. */
+    if (!DYNAMO_OPTION(disable_traces))
+        FORCE_OPTION_VALUE(shared_traces, true);
 
     /* Full state reconstruction from a PC in a separate direct-exit stub remains
      * unsupported, so keep exit stubs with their owning fragments.
@@ -852,6 +947,16 @@ os_check_option_compatibility(void)
     FORCE_OPTION_VALUE(unsafe_ignore_eflags_trace, false);
     FORCE_OPTION_VALUE(unsafe_ignore_eflags_prefix, false);
     FORCE_OPTION_VALUE(unsafe_ignore_eflags_ibl, false);
+
+    /* Kernel code must run with its TLS accesses unchanged. On x86 DR's TLS is a
+     * kernel per-CPU variable, so kernel code and DR share the segment on purpose.
+     * There is no private loader, and -private_loader would also rewrite accesses
+     * to the user thread register on AArch64.
+     */
+    IF_X86(FORCE_OPTION_VALUE(mangle_app_seg, false));
+    FORCE_OPTION_VALUE(private_loader, false);
+    /* -early_inject requires -private_loader and would turn it back on. */
+    FORCE_OPTION_VALUE(early_inject, false);
 
 #undef FORCE_OPTION_VALUE
 

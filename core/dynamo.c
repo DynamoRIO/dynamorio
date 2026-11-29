@@ -516,7 +516,9 @@ dynamorio_app_init_part_two_finalize(void)
         }
         /* Nop. */
     } else if (INTERNAL_OPTION(nullcalls)) {
+#ifdef DEBUG
         print_file(main_logfile, "** nullcalls is set, NOT taking over execution **\n\n");
+#endif
         return SUCCESS;
     } else {
 #ifdef VMX86_SERVER
@@ -699,12 +701,6 @@ dynamorio_app_init_part_two_finalize(void)
             find_dynamo_library_vm_areas();
             dynamo_vm_areas_unlock();
         }
-#ifdef LINUX_KERNEL
-        /* TODO i#8021: Remove this early return as the remainder of part two is ported.
-         * Move it further down for each incremental step.
-         */
-        return SUCCESS;
-#endif
 
 #ifdef ANNOTATIONS
         annotation_init();
