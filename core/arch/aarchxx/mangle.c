@@ -2182,10 +2182,20 @@ restore_tls_base_to_stolen_reg(dcontext_t *dcontext, instrlist_t *ilist, instr_t
     ASSERT(instr_is_our_mangling(move));
 }
 
+/* Returns true if instr is an instruction mangle_stolen_reg() can optimize into a load or
+ * store. If this function returns true *src_out and *dst_out will be set to the src and
+ * dst register operands.
+ * On AArch32 only mov register -> register can be optimized but on AArch64 we can also
+ * optimize mov stolen_reg, #0 because we can turn that into a str with wzr/xzr as the
+ * src.
+ */
 static bool
-is_mov_register(instr_t *instr, DR_PARAM_OUT opnd_t *src_out,
-                DR_PARAM_OUT opnd_t *dst_out)
+is_optimizable_stolen_reg_mov(instr_t *instr, DR_PARAM_OUT opnd_t *src_out,
+                              DR_PARAM_OUT opnd_t *dst_out)
 {
+    ASSERT(src_out != NULL);
+    ASSERT(dst_out != NULL);
+
     int opcode = instr_get_opcode(instr);
     if (opcode == IF_X64_ELSE(OP_orr, OP_mov)) {
         opnd_t src0 = instr_get_src(instr, 0);
@@ -2274,7 +2284,7 @@ mangle_stolen_reg(dcontext_t *dcontext, instrlist_t *ilist, instr_t *instr,
      */
     opnd_t src;
     opnd_t dst;
-    if (is_mov_register(instr, &src, &dst)) {
+    if (is_optimizable_stolen_reg_mov(instr, &src, &dst)) {
         opnd_t opnd;
         ASSERT(instr_num_srcs(instr) IF_AARCH64_ELSE(>, ==) 1 &&
                instr_num_dsts(instr) == 1);
