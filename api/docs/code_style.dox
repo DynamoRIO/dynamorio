@@ -74,7 +74,8 @@ ending in `_t`:
 This is true for C++ class names as well.
 
 -# The name of a struct in a C typedef should be the type name with an
-underscore prefixed:
+underscore prefixed. The name used in code should be the typedef name, so
+always include a typedef with a struct declaration:
  ```
   typedef struct _build_bb_t {
       ...
