@@ -82,11 +82,11 @@ void
 kernel_get_cache_line_sizes(size_t *dcache_line_size, size_t *icache_line_size);
 
 /* Cleans the D-cache and invalidates the I-cache to the Point of Unification for
- * [start, end), making written instructions visible to instruction fetch on this CPU.
+ * [start, end), synchronizing instruction fetch on this CPU only (no cross-CPU IPI).
  * Safe to call with IRQs disabled.
  */
 void
-kernel_flush_icache_range(void *start, void *end);
+kernel_clear_icache(void *start, void *end);
 #endif
 
 /* Reports the per-CPU buffer capacity and alignment in bytes. Both output pointers

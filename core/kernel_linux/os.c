@@ -800,7 +800,7 @@ get_cache_line_size(DR_PARAM_OUT size_t *dcache_line_size,
 void
 clear_icache(void *beg, void *end)
 {
-    kernel_flush_icache_range(beg, end);
+    kernel_clear_icache(beg, end);
 }
 #endif
 

@@ -597,13 +597,14 @@ kernel_get_cache_line_sizes(size_t *dcache_line_size, size_t *icache_line_size)
 }
 
 void
-kernel_flush_icache_range(void *start, void *end)
+kernel_clear_icache(void *start, void *end)
 {
-    /* Use caches_clean_inval_pou() directly rather than flush_icache_range():
-     * flush_icache_range() also calls kick_all_cpus_sync(), which IPIs all online CPUs
-     * and cannot be called with IRQs disabled.
-     * TODO i#8021: Ensure cross-CPU context synchronization (ISB on other CPUs) for
-     * concurrent hot-patching once multi-CPU execution is enabled.
+    /* Use caches_clean_inval_pou() rather than flush_icache_range():
+     * flush_icache_range() IPIs all online CPUs and cannot be called with IRQs disabled. 
+     * This matches user-space clear_icache() behavior.
+     * XXX i#8021: Multi-CPU execution still needs cross-CPU context synchronization
+     * (e.g., ISB on other CPUs) to guarantee observing newly written or patched
+     * shared code (see also i#1911).
      */
     caches_clean_inval_pou((unsigned long)start, (unsigned long)end);
 }
