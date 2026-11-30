@@ -159,8 +159,8 @@ struct _memref_data_t {
     /**
      * The remaining num_translations - 1 translations, or nullptr if
      * num_translations <= 1. Owned by the #dynamorio::drmemtrace::reader_t that
-     * produced this record and only valid until it produces the next record. Use
-     * memref_deep_copy() to keep records valid for longer and avoid assignment copies.
+     * produced this record and only valid until it produces the next record, even in
+     * copies of this record.
      */
     const struct _memref_phys_t *phys_rest;
 };
@@ -203,8 +203,8 @@ struct _memref_instr_t {
     /**
      * The remaining num_translations - 1 translations, or nullptr if
      * num_translations <= 1. Owned by the #dynamorio::drmemtrace::reader_t that
-     * produced this record and only valid until it produces the next record. Use
-     * memref_deep_copy() to keep records valid for longer and avoid assignment copies.
+     * produced this record and only valid until it produces the next record, even in
+     * copies of this record.
      */
     const struct _memref_phys_t *phys_rest;
 };
@@ -270,9 +270,8 @@ constexpr int MEMREF_T_SIZE_BYTES = sizeof(_memref_instr_t);
  * A #memref_t is not fully self-contained: the phys_rest field of the data and
  * instruction structures points to storage owned by the
  * #dynamorio::drmemtrace::reader_t that produced the record, which is only valid
- * until the reader produces the next record. A plain copy of a #memref_t therefore
- * shares that storage, so any copy kept beyond the next record should be made with
- * memref_deep_copy(), which copies phys_rest into storage provided by the caller.
+ * until the reader produces the next record. A copy of a #memref_t shares that
+ * storage, so the phys_rest of a copy kept beyond the next record must not be used.
  */
 typedef union _memref_t {
     // The C standard allows us to reference the type field of any of these, and the
@@ -328,64 +327,9 @@ static inline const _memref_phys_t &
 memref_phys(const memref_t &memref, uint32_t i)
 {
     assert(i < memref_num_translations(memref));
-    const bool is_instr = is_any_instr_type(memref.instr.type);
-    if (i == 0)
-        return is_instr ? memref.instr.phys0 : memref.data.phys0;
-    const _memref_phys_t *rest =
-        is_instr ? memref.instr.phys_rest : memref.data.phys_rest;
-    assert(rest != nullptr);
-    return rest[i - 1];
-}
-
-/**
- * Copies \p src into \p dst such that \p dst stays valid after the reader produces
- * the next record. Fields of \p src that point to storage owned by the reader are
- * deep-copied into storage that the caller provides through the same fields of
- * \p dst, set before the call in the union member matching the type of \p src (e.g.,
- * dst.instr for an instruction fetch and dst.data for a data access). Start from a
- * zero-initialized \p dst (`memref_t dst = {};`) so that any such field the caller
- * does not set is nullptr. These fields are:
- *  - phys_rest: either nullptr, or writable storage with room for at least
- *    memref_num_translations(\p src) - 1 entries, into which the entries of \p src's
- *    phys_rest are copied. It must not be \p src's own phys_rest. If nullptr (or if
- *    \p src is itself a copy made without phys_rest storage), the entries are not
- *    copied and \p dst's phys_rest is nullptr, but \p dst keeps the real
- *    num_translations, so only the first translation can be accessed through
- *    memref_phys().
- *
- * \p dst is valid for as long as the storage provided by the caller is.
- */
-static inline void
-memref_deep_copy(const memref_t &src, memref_t &dst)
-{
-    const bool is_instr = is_any_instr_type(src.instr.type);
-    const uint32_t num_translations = memref_num_translations(src);
-    // Save phys_rest of dst before overwriting it with src.
-    _memref_phys_t *dst_phys_rest = nullptr;
-    const _memref_phys_t *src_phys_rest = nullptr;
-    if (num_translations > 1) {
-        src_phys_rest = is_instr ? src.instr.phys_rest : src.data.phys_rest;
-        dst_phys_rest = const_cast<_memref_phys_t *>(is_instr ? dst.instr.phys_rest
-                                                              : dst.data.phys_rest);
-        // The caller's storage must not be src's own phys_rest, as happens if dst
-        // was assigned from src or is src itself.
-        assert(dst_phys_rest == nullptr || dst_phys_rest != src_phys_rest);
-        // src may itself be a deep copy made without phys_rest storage, in which
-        // case there is nothing to copy.
-        if (src_phys_rest == nullptr)
-            dst_phys_rest = nullptr;
-    }
-    dst = src;
-    if (num_translations <= 1)
-        return;
-    if (dst_phys_rest != nullptr) {
-        for (uint32_t i = 0; i < num_translations - 1; ++i)
-            dst_phys_rest[i] = src_phys_rest[i];
-    }
-    if (is_instr)
-        dst.instr.phys_rest = dst_phys_rest;
-    else
-        dst.data.phys_rest = dst_phys_rest;
+    if (is_any_instr_type(memref.instr.type))
+        return i == 0 ? memref.instr.phys0 : memref.instr.phys_rest[i - 1];
+    return i == 0 ? memref.data.phys0 : memref.data.phys_rest[i - 1];
 }
 
 static_assert(sizeof(memref_t) == MEMREF_T_SIZE_BYTES,

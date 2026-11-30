@@ -136,15 +136,6 @@ test_v2p_markers()
     assert(memref_phys(instr, 0).translation_size == instr.instr.phys0.translation_size);
     assert(memref_phys(instr, 1).addr == 0x13000);
     assert(memref_phys(instr, 1).translation_size == TEST_PAGE_SIZE);
-    // Deep copy of an instruction record, whose phys_rest is in the instr member.
-    std::vector<_memref_phys_t> instr_storage(memref_num_translations(instr) - 1);
-    memref_t instr_copy = {};
-    instr_copy.instr.phys_rest = instr_storage.data();
-    memref_deep_copy(instr, instr_copy);
-    assert(instr_copy.instr.phys_rest == instr_storage.data());
-    assert(instr_copy.instr.addr == instr.instr.addr);
-    assert(memref_num_translations(instr_copy) == 2);
-    assert(memref_phys(instr_copy, 1).addr == 0x13000);
 
     memref_t single = next_non_marker(reader);
     assert(single.data.num_translations == 1 && single.data.phys_rest == nullptr);
@@ -155,26 +146,6 @@ test_v2p_markers()
     assert(memref_num_translations(cross) == 2);
     assert(cross.data.phys0.addr == 0x9aff8);
     assert(memref_phys(cross, 1).addr == 0x13000);
-    // Keep a deep copy to check that it survives the reader moving on.
-    std::vector<_memref_phys_t> cross_storage(memref_num_translations(cross) - 1);
-    memref_t cross_copy = {};
-    cross_copy.data.phys_rest = cross_storage.data();
-    memref_deep_copy(cross, cross_copy);
-    assert(cross_copy.data.phys_rest == cross_storage.data());
-    // A deep copy without phys_rest storage keeps the real count but not the rest.
-    memref_t cross_copy_no_rest = {};
-    memref_deep_copy(cross, cross_copy_no_rest);
-    assert(memref_num_translations(cross_copy_no_rest) == 2);
-    assert(cross_copy_no_rest.data.phys_rest == nullptr);
-    assert(memref_phys(cross_copy_no_rest, 0).addr == 0x9aff8);
-    // Copying such a copy with storage still yields no phys_rest.
-    std::vector<_memref_phys_t> recopy_storage(
-        memref_num_translations(cross_copy_no_rest) - 1);
-    memref_t recopy = {};
-    recopy.data.phys_rest = recopy_storage.data();
-    memref_deep_copy(cross_copy_no_rest, recopy);
-    assert(memref_num_translations(recopy) == 2);
-    assert(recopy.data.phys_rest == nullptr);
 
     memref_t third_unavail = next_non_marker(reader);
     assert(memref_num_translations(third_unavail) == 2);
@@ -194,11 +165,6 @@ test_v2p_markers()
     memref_t remapped = next_non_marker(reader);
     assert(memref_num_translations(remapped) == 2);
     assert(memref_phys(remapped, 1).addr == 0x55000);
-    // The deep copy still holds the translation from when it was read.
-    assert(memref_num_translations(cross_copy) == 2);
-    assert(memref_phys(cross_copy, 0).addr == 0x9aff8);
-    assert(memref_phys(cross_copy, 1).addr == 0x13000);
-    assert(memref_phys(cross_copy, 1).translation_size == TEST_PAGE_SIZE);
 }
 
 void
