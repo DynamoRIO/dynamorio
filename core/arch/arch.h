@@ -223,6 +223,7 @@ mixed_mode_enabled(void)
 
 #define FRAGMENT_FIELD_OFFSET ((PROT_OFFS) + offsetof(dcontext_t, fragment_field))
 #define PRIVATE_CODE_OFFSET ((PROT_OFFS) + offsetof(dcontext_t, private_code))
+#define LOCAL_STATE_OFFSET ((PROT_OFFS) + offsetof(dcontext_t, local_state))
 
 #ifdef WINDOWS
 #    define APP_ERRNO_OFFSET ((PROT_OFFS) + offsetof(dcontext_t, app_errno))
