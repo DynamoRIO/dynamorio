@@ -792,7 +792,7 @@ test_rseq_native_abort(void)
 
         /* Post-commit. */
         "4:\n\t"
-        "jmp 6f\n\t"
+        "jmp 7f\n\t"
 
         /* Abort handler. */
         /* clang-format off */ /* (avoid indenting next few lines) */
@@ -804,7 +804,7 @@ test_rseq_native_abort(void)
         "jmp 2b\n\t"
 
         /* Clear the ptr. */
-        "6:\n\t"
+        "7:\n\t"
         "movq $0, %[rseq_cs]\n\t"
         /* clang-format on */
 
@@ -848,7 +848,7 @@ test_rseq_native_abort(void)
 
         /* Post-commit. */
         "4:\n\t"
-        "b 6f\n\t"
+        "b 7f\n\t"
 
         /* Abort handler. */
         /* clang-format off */ /* (avoid indenting next few lines) */
@@ -862,7 +862,7 @@ test_rseq_native_abort(void)
         "b 2b\n\t"
 
         /* Clear the ptr. */
-        "6:\n\t"
+        "7:\n\t"
         "str xzr, %[rseq_cs]\n\t"
         /* clang-format on */
 
