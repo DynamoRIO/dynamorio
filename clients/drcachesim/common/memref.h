@@ -35,6 +35,7 @@
 #ifndef _MEMREF_H_
 #define _MEMREF_H_
 
+#include <assert.h>
 #include <stdint.h>
 #include <stddef.h> // for size_t
 #include "trace_entry.h"
@@ -117,6 +118,25 @@ tid_from_memref_tid(memref_tid_t tid)
     return tid & ((1ULL << MEMREF_ID_WORKLOAD_SHIFT) - 1);
 }
 
+/**
+ * The physical location of one virtual-to-physical translation touched by a data
+ * access or instruction fetch.
+ */
+struct _memref_phys_t {
+    /**
+     * The physical address of the first byte touched in this translation, or
+     * #MEMREF_PHYS_ADDR_UNKNOWN if the trace has no translation for it.
+     */
+    addr_t addr;
+    /**
+     * The size of the aligned region covered by this translation.
+     */
+    uint64_t translation_size;
+};
+
+/** The value of _memref_phys_t.addr when a translation is not available. */
+static constexpr addr_t MEMREF_PHYS_ADDR_UNKNOWN = ~static_cast<addr_t>(0);
+
 /** A trace entry representing a data load, store, or prefetch. */
 struct _memref_data_t {
     trace_type_t type; /**< #TRACE_TYPE_READ, #TRACE_TYPE_WRITE, or type_is_prefetch(). */
@@ -125,6 +145,24 @@ struct _memref_data_t {
     addr_t addr;       /**< Address of data being loaded or stored. */
     size_t size;       /**< Size of data being loaded or stored. */
     addr_t pc;         /**< Program counter of instruction performing load or store. */
+    /**
+     * The first translation touched by the memory access.
+     * Its addr is the physical address of addr.
+     */
+    struct _memref_phys_t phys0;
+    /**
+     * The number of translations the memory access spans, or 0 if the trace has no
+     * virtual-to-physical information. Translations are counted at the granularity
+     * of their translation_size.
+     */
+    uint32_t num_translations;
+    /**
+     * The remaining num_translations - 1 translations, or nullptr if
+     * num_translations <= 1. Owned by the #dynamorio::drmemtrace::reader_t that
+     * produced this record and only valid until it produces the next record, even in
+     * copies of this record.
+     */
+    const struct _memref_phys_t *phys_rest;
 };
 
 /** A trace entry representing an instruction fetch. */
@@ -155,6 +193,20 @@ struct _memref_instr_t {
      * present in trace version #TRACE_ENTRY_VERSION_BRANCH_INFO and higher.
      */
     addr_t indirect_branch_target;
+    /**
+     * The first translation touched by the instruction; its addr is the physical
+     * address of addr.
+     */
+    struct _memref_phys_t phys0;
+    /** The number of translations the instruction spans, or 0 if not translated. */
+    uint32_t num_translations;
+    /**
+     * The remaining num_translations - 1 translations, or nullptr if
+     * num_translations <= 1. Owned by the #dynamorio::drmemtrace::reader_t that
+     * produced this record and only valid until it produces the next record, even in
+     * copies of this record.
+     */
+    const struct _memref_phys_t *phys_rest;
 };
 
 /** A trace entry representing a software-requested explicit cache flush. */
@@ -214,6 +266,12 @@ constexpr int MEMREF_T_SIZE_BYTES = sizeof(_memref_instr_t);
  * Note that #memref_t is **not** initialized by default.  The _raw_bytes array
  * is added to the union as its first member to make sure a #memref_t object
  * can be fully initialized if desired, for example `memref_t memref = {};`.
+ *
+ * A #memref_t is not fully self-contained: the phys_rest field of the data and
+ * instruction structures points to storage owned by the
+ * #dynamorio::drmemtrace::reader_t that produced the record, which is only valid
+ * until the reader produces the next record. A copy of a #memref_t shares that
+ * storage, so the phys_rest of a copy kept beyond the next record must not be used.
  */
 typedef union _memref_t {
     // The C standard allows us to reference the type field of any of these, and the
@@ -244,6 +302,34 @@ memref_has_pc(const memref_t &memref, uint64_t &pc)
         return true;
     }
     return false;
+}
+
+/**
+ * Returns the number of translations touched by a data access or instruction fetch,
+ * or 0 for any other record or if the trace has no virtual-to-physical information.
+ */
+static inline uint32_t
+memref_num_translations(const memref_t &memref)
+{
+    if (is_any_instr_type(memref.instr.type))
+        return memref.instr.num_translations;
+    if (memref.data.type == TRACE_TYPE_READ || memref.data.type == TRACE_TYPE_WRITE ||
+        type_is_prefetch(memref.data.type))
+        return memref.data.num_translations;
+    return 0;
+}
+
+/**
+ * Returns the i-th translation touched by a data access or instruction fetch, where
+ * i < memref_num_translations(memref).
+ */
+static inline const _memref_phys_t &
+memref_phys(const memref_t &memref, uint32_t i)
+{
+    assert(i < memref_num_translations(memref));
+    if (is_any_instr_type(memref.instr.type))
+        return i == 0 ? memref.instr.phys0 : memref.instr.phys_rest[i - 1];
+    return i == 0 ? memref.data.phys0 : memref.data.phys_rest[i - 1];
 }
 
 static_assert(sizeof(memref_t) == MEMREF_T_SIZE_BYTES,
