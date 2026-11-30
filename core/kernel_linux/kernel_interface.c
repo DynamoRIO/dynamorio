@@ -600,7 +600,7 @@ void
 kernel_clear_icache(void *start, void *end)
 {
     /* Use caches_clean_inval_pou() rather than flush_icache_range():
-     * flush_icache_range() IPIs all online CPUs and cannot be called with IRQs disabled. 
+     * flush_icache_range() IPIs all online CPUs and cannot be called with IRQs disabled.
      * This matches user-space clear_icache() behavior.
      * XXX i#8021: Multi-CPU execution still needs cross-CPU context synchronization
      * (e.g., ISB on other CPUs) to guarantee observing newly written or patched
