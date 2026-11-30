@@ -276,13 +276,17 @@ os_thread_init_finalize(dcontext_t *dcontext, void *os_data)
 void
 os_thread_under_dynamo(dcontext_t *dcontext)
 {
-    /* No-op in kernel mode. */
+    /* No-op in kernel mode: there are no POSIX signal masks, itimers, or user-space TLS
+     * contexts to swap on entry, unlike core/unix/os.c.
+     */
 }
 
 void
 os_thread_not_under_dynamo(dcontext_t *dcontext, bool restore_sigblocked)
 {
-    /* No-op in kernel mode. */
+    /* No-op in kernel mode: there are no POSIX signal masks, itimers, or user-space TLS
+     * contexts to restore on exit, unlike core/unix/os.c.
+     */
 }
 
 bool
@@ -363,6 +367,7 @@ get_application_end(void)
 app_pc
 get_image_entry(void)
 {
+    /* The kernel has already booted; there is no user-space ELF entry point to watch. */
     return NULL;
 }
 
@@ -445,7 +450,9 @@ get_module_base(app_pc pc)
 void
 os_check_new_app_module(dcontext_t *dcontext, app_pc pc)
 {
-    /* No-op in kernel mode. */
+    /* TODO i#8021: Detect and register newly loaded kernel modules once module tracking
+     * is implemented.
+     */
 }
 
 /* Native module retakeover relies on ELF PLT/GOT and ld.so hooking,
@@ -1025,5 +1032,5 @@ diagnost_exit(void)
 void
 dr_setjmp_sigmask(dr_jmp_buf_t *buf)
 {
-    /* No-op in kernel mode. */
+    /* No-op in kernel mode: there is no POSIX signal mask to save for TRY/EXCEPT. */
 }

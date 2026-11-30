@@ -136,9 +136,10 @@ kernel_get_module_text_end(void);
 void
 kernel_walk_module_regions(kernel_memory_region_callback_t callback, void *arg);
 
-/* Walks the present pages in the kernel virtual address range that holds kernel code
- * excluding DR's own heap. Calls |callback| once for each maximal run of virtually
- * contiguous pages that have identical KERNEL_MEMPROT_* protection.
+/* Walks the present pages in the kernel virtual address range that holds kernel code,
+ * excluding DR's own heap and not coalescing across this module's text boundaries.
+ * Calls |callback| once for each maximal run of virtually contiguous pages within each
+ * sub-range that have identical KERNEL_MEMPROT_* protection.
  */
 void
 kernel_walk_code_regions(kernel_memory_region_callback_t callback, void *arg);
@@ -192,9 +193,13 @@ void
 kernel_sort(void *base, size_t num, size_t size,
             int (*cmp)(const void *a, const void *b));
 
+/* Disables local IRQs on the current CPU and returns the saved interrupt flags. */
 unsigned long
 kernel_irq_save(void);
 
+/* Restores local IRQ state on the current CPU from flags returned by
+ * kernel_irq_save().
+ */
 void
 kernel_irq_restore(unsigned long flags);
 

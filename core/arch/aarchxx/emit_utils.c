@@ -41,7 +41,7 @@
 
 #define OPND_ARG1 opnd_create_reg(DR_REG_R0)
 
-/* Load DR's TLS base to dr_reg_stolen via reg_base */
+/* Load DR's TLS base into dr_reg_stolen (using reg_base as scratch in user space). */
 static void
 insert_load_dr_tls_base(dcontext_t *dcontext, instrlist_t *ilist, instr_t *where,
                         reg_id_t reg_base)
@@ -82,10 +82,11 @@ insert_load_dr_tls_base(dcontext_t *dcontext, instrlist_t *ilist, instr_t *where
 
 /* Having only one thread register (TPIDRURO for ARM, TPIDR_EL0 for AARCH64) shared
  * between app and DR, we steal a register for DR's TLS base in the code cache,
- * and store DR's TLS base into an private lib's TLS slot for accessing in C code.
+ * and store DR's TLS base into a private lib's TLS slot (or dcontext->local_state
+ * in kernel mode) for accessing in C code.
  * On entering the code cache (fcache_enter):
  * - grab gen routine's parameter dcontext and put it into REG_DCXT
- * - load DR's TLS base into dr_reg_stolen from privlib's TLS
+ * - load DR's TLS base into dr_reg_stolen
  */
 void
 append_fcache_enter_prologue(dcontext_t *dcontext, instrlist_t *ilist, bool absolute)
