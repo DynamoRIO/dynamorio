@@ -158,7 +158,7 @@ if (BUILD_DRMEMTRACE_WITH_DR_SYSCALL)
   add_definitions(-DBUILD_DRMEMTRACE_WITH_DR_SYSCALL)
 endif ()
 
-# XXX: 64-bit RISC-V Linux is not yet enabled because it is untested and non-NUMA
+# XXX i#8289: 64-bit RISC-V Linux is not yet enabled because it is untested and non-NUMA
 # RISC-V kernels can lay out struct page metadata differently (FLATMEM), affecting our
 # struct page pointer to PFN conversion.
 if (LINUX AND X64 AND (X86 OR AARCH64))

@@ -4980,7 +4980,7 @@ if (BUILD_CLIENTS)
         set(tool.drcacheoff.v2p_tracefs_asm_SUDO_sudo ON)
         set(tool.drcacheoff.v2p_tracefs_asm_SUDO_expectbase "offline-v2p_tracefs_asm")
         torunonly_drcacheoff(v2p_tracefs_asm_SUDO allasm_repstr
-          "-enable_v2p_tracefs" "@${test_mode_flag}@-tool@view" "")
+          "-enable_v2p_tracefs" "@${test_mode_flag}@-tool@view:basic_counts" "")
 
         set(tool.drcacheoff.v2p_tracefs_windows_SUDO_sudo ON)
         set(tool.drcacheoff.v2p_tracefs_windows_SUDO_expectbase "offline-phys_windows")

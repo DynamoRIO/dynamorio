@@ -1085,7 +1085,6 @@ raw2trace_t::process_next_thread_buffer(raw2trace_thread_data_t *tdata,
             return false;
         if (entry.timestamp.type == OFFLINE_TYPE_TIMESTAMP) {
             tdata->next_buffer_timestamp_us = 0;
-            tdata->unmapped_pages_in_buffer.clear();
             // Give subclasses a chance for further action on a timestamp by
             // putting our processing as thought it were a marker at the raw level.
             bool flush_decode_cache = false;
@@ -3824,7 +3823,6 @@ raw2trace_t::open_new_chunk(raw2trace_thread_data_t *tdata)
     // Similarly, tell v2p to start repeating.
     tdata->v2p.start_repeating();
     tdata->page_marked_in_chunk.clear();
-    tdata->unmapped_pages_in_buffer.clear();
 
     return true;
 }
@@ -3932,7 +3930,7 @@ raw2trace_t::read_v2p_file()
     return "";
 }
 
-/* -------------------------------------------------------------------------
+/***************************************************************************
  * Tracefs Virtual-to-Physical Marker Reconstruction
  *
  * Every raw trace buffer begins with an opening timestamp t1 (append_unit_header())
@@ -3949,15 +3947,16 @@ raw2trace_t::read_v2p_file()
  *    page's mapping could have been established. When such a miss happens, we read
  *    ahead on demand in the thread's raw stream to find the next buffer timestamp t2
  *    (next_buffer_timestamp_us) rather than pre-scanning every buffer upfront, and look
- *    for the next fault event covering that page with timestamp_us <= t2 (with some
+ *    for the next v2p event covering that page with timestamp_us <= t2 (with some
  *    tolerance for clock-jitter matching NEGATIVE_TIME_CORRECT_THRESHOLD_US). Because
- *    v2p_tracefs_events_ is globally sorted by timestamp, if such a fault exists at
+ *    v2p_tracefs_events_ is globally sorted by timestamp, if such a v2p event exists at
  *    index i, every unapplied mapping event before i happened even earlier. We
  *    therefore immediately apply all unapplied events from v2p_tracefs_event_idx up
  *    through i to current_page_table and advance v2p_tracefs_event_idx to i + 1. If
- *    there is no fault before t2 that covers this page, the page is unmapped for the
- *    remainder of the buffer (recorded in unmapped_pages_in_buffer until the next
- *    timestamp) and we emit TRACE_MARKER_TYPE_PHYSICAL_ADDRESS_NOT_AVAILABLE once.
+ *    there is no v2p event before t2 that covers this page, we record a non-page-aligned
+ *    sentinel in current_page_table, mark the page in page_marked_in_chunk, and emit
+ *    TRACE_MARKER_TYPE_PHYSICAL_ADDRESS_NOT_AVAILABLE once per chunk until a later v2p
+ *    event establishes a mapping for that page.
  *
  * 2. Already-mapped pages (background Transparent Huge Page collapses and
  *    Copy-on-Write faults): When crossing t1, we advance current_page_table through all
@@ -3973,12 +3972,11 @@ raw2trace_t::read_v2p_file()
  *    system setups. More broadly, it is likely that the real timing of mappings follows
  *    a distribution, so it is more important to preserve that distribution over
  *    multiple runs than to make every run "exactly correct."
- * ------------------------------------------------------------------------- */
+ */
 
 // Applies all contiguous page mappings covered by event to tdata->current_page_table
-// and removes any updated virtual pages from tdata->page_marked_in_chunk and
-// tdata->unmapped_pages_in_buffer so their new physical frame will be emitted on next
-// access.
+// and removes any updated virtual pages from tdata->page_marked_in_chunk so their new
+// physical frame will be emitted on next access.
 void
 raw2trace_t::apply_v2p_tracefs_event(raw2trace_thread_data_t *tdata,
                                      const v2p_tracefs_event_t &event)
@@ -3990,7 +3988,6 @@ raw2trace_t::apply_v2p_tracefs_event(raw2trace_thread_data_t *tdata,
         if (it == tdata->current_page_table.end() || it->second != ppage) {
             tdata->current_page_table[vpage] = ppage;
             tdata->page_marked_in_chunk.erase(vpage);
-            tdata->unmapped_pages_in_buffer.erase(vpage);
         }
     }
 }
@@ -4050,15 +4047,14 @@ raw2trace_t::peek_next_buffer_timestamp(raw2trace_thread_data_t *tdata)
     tdata->next_buffer_timestamp_us = found_ts;
 }
 
-// Returns the next trace timestamp following after in [after, end), or reads ahead on
-// demand in tdata's raw offline stream when no timestamp is already buffered in
-// [after, end).
+// Returns the first trace timestamp in [start, end), or reads ahead on demand in
+// tdata's raw offline stream when no timestamp is already buffered in [start, end).
 uint64_t
 raw2trace_t::get_next_buffer_timestamp(raw2trace_thread_data_t *tdata,
-                                       const trace_entry_t *after,
+                                       const trace_entry_t *start,
                                        const trace_entry_t *end)
 {
-    for (const trace_entry_t *jt = after; jt < end; ++jt) {
+    for (const trace_entry_t *jt = start; jt < end; ++jt) {
         if (jt->type == TRACE_TYPE_MARKER && jt->size == TRACE_MARKER_TYPE_TIMESTAMP)
             return jt->addr;
     }
@@ -4069,34 +4065,34 @@ raw2trace_t::get_next_buffer_timestamp(raw2trace_thread_data_t *tdata,
 
 // Looks up the physical frame for vaddr in tdata->current_page_table (scanning
 // v2p_tracefs_events_ up to the next buffer timestamp and applying all prior events if
-// vaddr's page is not yet mapped), and appends the corresponding translation
-// marker(s) to toadd when vpage is not yet recorded in tdata->page_marked_in_chunk or
-// tdata->unmapped_pages_in_buffer.
+// vaddr's page is not yet in current_page_table), and appends the corresponding
+// translation marker(s) to toadd when vpage is not yet recorded in
+// tdata->page_marked_in_chunk.
 void
 raw2trace_t::add_translation_marker_for_addr(raw2trace_thread_data_t *tdata, addr_t vaddr,
-                                             const trace_entry_t *after,
+                                             const trace_entry_t *start,
                                              const trace_entry_t *end,
                                              std::vector<trace_entry_t> &toadd)
 {
-    static constexpr uint64_t NO_PHYS_PAGE = UINT64_MAX;
+    // Non-page-aligned sentinel stored in current_page_table for virtual pages
+    // already verified to have no mapping event before next_buffer_timestamp_us.
+    static constexpr uint64_t UNMAPPED_PHYS_PAGE = 1;
     static constexpr uint64_t CLOCK_JITTER_TOLERANCE_US = 10;
 
     const uint64_t vpage = ALIGN_BACKWARD(vaddr, tdata->page_size);
-    if (tdata->page_marked_in_chunk.find(vpage) != tdata->page_marked_in_chunk.end() ||
-        tdata->unmapped_pages_in_buffer.find(vpage) !=
-            tdata->unmapped_pages_in_buffer.end()) {
+    if (tdata->page_marked_in_chunk.find(vpage) != tdata->page_marked_in_chunk.end())
         return;
-    }
 
+    uint64_t ppage = UNMAPPED_PHYS_PAGE;
     auto it_pa = tdata->current_page_table.find(vpage);
-    uint64_t ppage =
-        (it_pa != tdata->current_page_table.end()) ? it_pa->second : NO_PHYS_PAGE;
-
-    // If vpage is not yet in current_page_table, find the next mapping event covering
-    // vpage before the buffer's closing timestamp (with some tolerance for clock-jitter)
-    // and immediately apply all not-yet-applied mapping events up through that event.
-    if (ppage == NO_PHYS_PAGE) {
-        const uint64_t next_timestamp_us = get_next_buffer_timestamp(tdata, after, end);
+    if (it_pa != tdata->current_page_table.end()) {
+        ppage = it_pa->second;
+    } else {
+        // vpage is not yet in current_page_table: find the next v2p event covering
+        // vpage before the buffer's closing timestamp (with some tolerance for
+        // clock-jitter) and immediately apply all not-yet-applied mapping events up
+        // through that event.
+        const uint64_t next_timestamp_us = get_next_buffer_timestamp(tdata, start, end);
         const uint64_t max_ts =
             (next_timestamp_us > UINT64_MAX - CLOCK_JITTER_TOLERANCE_US)
             ? UINT64_MAX
@@ -4116,21 +4112,20 @@ raw2trace_t::add_translation_marker_for_addr(raw2trace_thread_data_t *tdata, add
                 break;
             }
         }
+        if (ppage == UNMAPPED_PHYS_PAGE)
+            tdata->current_page_table[vpage] = UNMAPPED_PHYS_PAGE;
     }
 
     // Build the (PHYSICAL_ADDRESS, VIRTUAL_ADDRESS) pair, preserving the within-page
-    // offset required by invariant_checker, or emit NOT_AVAILABLE and record vpage in
-    // unmapped_pages_in_buffer so we neither rescan nor re-emit NOT_AVAILABLE within
-    // this buffer while still allowing a later buffer to establish a valid mapping.
-    if (ppage != NO_PHYS_PAGE) {
-        tdata->page_marked_in_chunk.insert(vpage);
+    // offset required by invariant_checker, or emit NOT_AVAILABLE once per chunk.
+    tdata->page_marked_in_chunk.insert(vpage);
+    if (ppage != UNMAPPED_PHYS_PAGE) {
         addr_t pa = static_cast<addr_t>(ppage | (vaddr & (tdata->page_size - 1)));
         toadd.push_back(
             { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS, { pa } });
         toadd.push_back(
             { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VIRTUAL_ADDRESS, { vaddr } });
     } else {
-        tdata->unmapped_pages_in_buffer.insert(vpage);
         toadd.push_back({ TRACE_TYPE_MARKER,
                           TRACE_MARKER_TYPE_PHYSICAL_ADDRESS_NOT_AVAILABLE,
                           { vaddr } });
@@ -4151,10 +4146,9 @@ raw2trace_t::write_with_v2p_markers(raw2trace_thread_data_t *tdata,
     // splitting it.
     const trace_entry_t *instr_prefix_start = nullptr;
     for (const trace_entry_t *it = start; it < end; ++it) {
-        if (it->type == TRACE_TYPE_MARKER && it->size == TRACE_MARKER_TYPE_TIMESTAMP) {
-            tdata->unmapped_pages_in_buffer.clear();
-            if (it->addr > tdata->last_timestamp_)
-                tdata->last_timestamp_ = it->addr;
+        if (it->type == TRACE_TYPE_MARKER && it->size == TRACE_MARKER_TYPE_TIMESTAMP &&
+            it->addr > tdata->last_timestamp_) {
+            tdata->last_timestamp_ = it->addr;
         }
 
         // Defer pre-instruction encoding and branch-target prefix entries.
@@ -4191,14 +4185,16 @@ raw2trace_t::write_with_v2p_markers(raw2trace_thread_data_t *tdata,
         // Collect markers for the base address and any additional spanned pages
         // (looking up the next buffer timestamp on demand if a page misses in
         // current_page_table).
-        addr_t end_b = it->size > 1 ? it->addr + it->size - 1 : it->addr;
+        addr_t last_byte_addr = it->size > 1 ? it->addr + it->size - 1 : it->addr;
         toadd.clear();
         add_translation_marker_for_addr(tdata, it->addr, it + 1, end, toadd);
-        for (uint64_t p = ALIGN_BACKWARD(it->addr, tdata->page_size);
-             end_b >= it->addr && p < ALIGN_BACKWARD(end_b, tdata->page_size);) {
-            p += tdata->page_size;
-            add_translation_marker_for_addr(tdata, static_cast<addr_t>(p), it + 1, end,
-                                            toadd);
+        if (last_byte_addr >= it->addr) {
+            uint64_t last_page = ALIGN_BACKWARD(last_byte_addr, tdata->page_size);
+            for (uint64_t p = ALIGN_BACKWARD(it->addr, tdata->page_size); p < last_page;
+                 p += tdata->page_size) {
+                add_translation_marker_for_addr(
+                    tdata, static_cast<addr_t>(p + tdata->page_size), it + 1, end, toadd);
+            }
         }
 
         // Flush buffered trace entries prior to pos, emit the injected translation

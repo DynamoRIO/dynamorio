@@ -497,11 +497,14 @@ public:
         : module_mapper_t(nullptr)
         , mod_base_(mod_base)
     {
-        // We encode for 1-based addresses by default for simpler tests with low values
-        // while avoiding null pointer manipulation complaints (xref i#6196).
+        // When mod_base_ is nullptr, we encode at a small non-zero default address
+        // (DEFAULT_ENCODE_PC = 4, aligned for ARM/AArch64 instructions) for simpler
+        // tests with low values while avoiding null pointer manipulation complaints
+        // (xref i#6196).
+        static constexpr ptr_uint_t DEFAULT_ENCODE_PC = 4;
         byte *target_pc = mod_base_ != nullptr
             ? mod_base_
-            : reinterpret_cast<byte *>(static_cast<ptr_uint_t>(4));
+            : reinterpret_cast<byte *>(DEFAULT_ENCODE_PC);
         byte *pc = instrlist_encode_to_copy(drcontext, instrs, decode_buf_, target_pc,
                                             nullptr, true);
         DR_ASSERT(pc != nullptr);

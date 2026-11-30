@@ -6421,26 +6421,34 @@ test_gpr_elision(void *drcontext)
     return true;
 }
 
+static void
+write_v2p_tracefs_event(std::ostream &out, uint64_t ts, uint64_t va, uint64_t pa,
+                        uint64_t pages, v2p_tracefs_event_type_t type)
+{
+    v2p_tracefs_event_t ev = { ts, va, pa, pages, type };
+    out.write(reinterpret_cast<const char *>(&ev), sizeof(ev));
+}
+
 // Verifies `v2p.bin` marker injection across 8 instructions (2 per chunk) for a given
 // `page_size` (tested at both 4 KB and 64 KB):
-// - Buffer 1 `[TS_BUF1_OPEN=100, TS_BUF1_CLOSE=200]` (Chunk 0):
-//   - Instr 1 accesses `CODE_VPAGE` (mapped at `TS_SNAPSHOT=0`) and `DATA_ADDR`
-//     (already mapped at `TS_SNAPSHOT=0` -> `PFN_DATA_INIT`), then Instr 2 accesses
-//     unmapped `FAULT_ADDR`, whose demand fault at `TS_FAULT_MID_BUF1=160` also
+// - Buffer 1 `[TIME_BUF1_OPEN=100, TIME_BUF1_CLOSE=200]` (Chunk 0):
+//   - Instr 1 accesses `CODE_VPAGE` (mapped at `TIME_SNAPSHOT=0`) and `DATA_ADDR`
+//     (already mapped at `TIME_SNAPSHOT=0` -> `PFN_DATA_INIT`), then Instr 2 accesses
+//     unmapped `FAULT_ADDR`, whose demand fault at `TIME_FAULT_MID_BUF1=160` also
 //     applies the earlier mid-buffer Copy-on-Write event on `DATA_VPAGE` at
-//     `TS_COW_MID_BUF1=140` (`PFN_DATA_COW`).
-// - Buffer 2 `[TS_BUF2_OPEN=300, TS_BUF2_CLOSE=400]` (Chunk 1):
-//   - A background THP collapse occurs mid-buffer at `TS_THP_MID_BUF2=350`. Because
+//     `TIME_COW_MID_BUF1=140` (`PFN_DATA_COW`).
+// - Buffer 2 `[TIME_BUF2_OPEN=300, TIME_BUF2_CLOSE=400]` (Chunk 1):
+//   - A background THP collapse occurs mid-buffer at `TIME_THP_MID_BUF2=350`. Because
 //     `CODE_VPAGE` and `DATA_VPAGE` are already mapped, Instr 3 and Instr 4 inside
 //     Buffer 2 keep their pre-collapse frames (`PFN_CODE_INIT` and `PFN_DATA_COW`),
-//     deferring the THP collapse until `TS_BUF2_CLOSE=400`.
-// - Buffer 3 `[TS_BUF3_OPEN=400, TS_BUF3_CLOSE=500]` (Chunks 2 & 3):
-//   - Crossing `TS_BUF3_OPEN=400` applies the THP collapse (`PFN_THP_BASE`).
+//     deferring the THP collapse until `TIME_BUF2_CLOSE=400`.
+// - Buffer 3 `[TIME_BUF3_OPEN=400, TIME_BUF3_CLOSE=500]` (Chunks 2 & 3):
+//   - Crossing `TIME_BUF3_OPEN=400` applies the THP collapse (`PFN_THP_BASE`).
 //   - Instr 5 (Chunk 2): load on `DATA_ADDR` emits new THP code & data mappings.
 //   - Instr 6 (Chunk 2): indirect jump preserves `[ENCODING, BRANCH_TARGET, INSTR]`.
 //   - Instr 7 (Chunk 3): page-straddling load emits pairs for both spanned pages.
-//   - Instr 8 (Chunk 3): access to `FUTURE_ADDR` (mapped later at `TS_FUTURE_MAP=700`
-//     beyond `TS_BUF3_CLOSE=500`) stops at `TS_BUF3_CLOSE` and emits `NOT_AVAILABLE`.
+//   - Instr 8 (Chunk 3): access to `FUTURE_ADDR` (mapped later at `TIME_FUTURE_MAP=700`
+//     beyond `TIME_BUF3_CLOSE=500`) stops at `TIME_BUF3_CLOSE` and emits `NOT_AVAILABLE`.
 static bool
 test_v2p_tracefs_markers_for_page_size(void *drcontext, uint64_t page_size)
 {
@@ -6458,16 +6466,30 @@ test_v2p_tracefs_markers_for_page_size(void *drcontext, uint64_t page_size)
     size_t offs_load = offs_nop + instr_length(drcontext, nop);
     size_t offs_jump_reg = offs_load + instr_length(drcontext, load);
 
+    constexpr size_t CODE_PAGE_IDX = 32;
+    constexpr size_t DATA_PAGE_IDX = 64;
+    constexpr size_t FAULT_PAGE_IDX = 96;
+    constexpr size_t FUTURE_PAGE_IDX = 88;
+    constexpr addr_t DATA_PAGE_OFFS = 0x18;
+    constexpr addr_t FAULT_PAGE_OFFS = 0x24;
+    constexpr addr_t FUTURE_PAGE_OFFS = 0x20;
+    constexpr size_t STRADDLE_TAIL_BYTES = 2;
+
     const uint64_t THP_PAGES = page_size / sizeof(uint64_t);
     const addr_t THP_BASE_VPAGE = static_cast<addr_t>(THP_PAGES * page_size);
-    const addr_t CODE_VPAGE = static_cast<addr_t>(THP_BASE_VPAGE + 32 * page_size);
-    const addr_t DATA_VPAGE = static_cast<addr_t>(THP_BASE_VPAGE + 64 * page_size);
-    const addr_t FAULT_VPAGE = static_cast<addr_t>(THP_BASE_VPAGE + 96 * page_size);
-    const addr_t DATA_ADDR = DATA_VPAGE + 0x18;
-    const addr_t FAULT_ADDR = FAULT_VPAGE + 0x24;
-    const addr_t STRADDLE_ADDR = static_cast<addr_t>(DATA_VPAGE + page_size - 2);
-    const addr_t FUTURE_VPAGE = static_cast<addr_t>(2 * THP_BASE_VPAGE + 88 * page_size);
-    const addr_t FUTURE_ADDR = FUTURE_VPAGE + 0x20;
+    const addr_t CODE_VPAGE =
+        static_cast<addr_t>(THP_BASE_VPAGE + CODE_PAGE_IDX * page_size);
+    const addr_t DATA_VPAGE =
+        static_cast<addr_t>(THP_BASE_VPAGE + DATA_PAGE_IDX * page_size);
+    const addr_t FAULT_VPAGE =
+        static_cast<addr_t>(THP_BASE_VPAGE + FAULT_PAGE_IDX * page_size);
+    const addr_t DATA_ADDR = DATA_VPAGE + DATA_PAGE_OFFS;
+    const addr_t FAULT_ADDR = FAULT_VPAGE + FAULT_PAGE_OFFS;
+    const addr_t STRADDLE_ADDR =
+        static_cast<addr_t>(DATA_VPAGE + page_size - STRADDLE_TAIL_BYTES);
+    const addr_t FUTURE_VPAGE =
+        static_cast<addr_t>(2 * THP_BASE_VPAGE + FUTURE_PAGE_IDX * page_size);
+    const addr_t FUTURE_ADDR = FUTURE_VPAGE + FUTURE_PAGE_OFFS;
 
     constexpr uint64_t PFN_CODE_INIT = 0x100;
     constexpr uint64_t PFN_DATA_INIT = 0x200;
@@ -6476,38 +6498,32 @@ test_v2p_tracefs_markers_for_page_size(void *drcontext, uint64_t page_size)
     const uint64_t PFN_THP_BASE = THP_PAGES;
     const uint64_t PFN_FUTURE = 2 * THP_PAGES + 0x100;
 
-    constexpr uint64_t TS_SNAPSHOT = 0;
-    constexpr uint64_t TS_BUF1_OPEN = 100;
-    constexpr uint64_t TS_COW_MID_BUF1 = 140;
-    constexpr uint64_t TS_FAULT_MID_BUF1 = 160;
-    constexpr uint64_t TS_BUF1_CLOSE = 200;
-    constexpr uint64_t TS_BUF2_OPEN = 300;
-    constexpr uint64_t TS_THP_MID_BUF2 = 350;
-    constexpr uint64_t TS_BUF2_CLOSE = 400;
-    constexpr uint64_t TS_BUF3_OPEN = 400;
-    constexpr uint64_t TS_BUF3_CLOSE = 500;
-    constexpr uint64_t TS_FUTURE_MAP = 700;
+    constexpr uint64_t TIME_SNAPSHOT = 0;
+    constexpr uint64_t TIME_BUF1_OPEN = 100;
+    constexpr uint64_t TIME_COW_MID_BUF1 = 140;
+    constexpr uint64_t TIME_FAULT_MID_BUF1 = 160;
+    constexpr uint64_t TIME_BUF1_CLOSE = 200;
+    constexpr uint64_t TIME_BUF2_OPEN = 300;
+    constexpr uint64_t TIME_THP_MID_BUF2 = 350;
+    constexpr uint64_t TIME_BUF2_CLOSE = 400;
+    constexpr uint64_t TIME_BUF3_OPEN = 400;
+    constexpr uint64_t TIME_BUF3_CLOSE = 500;
+    constexpr uint64_t TIME_FUTURE_MAP = 700;
 
     std::ostringstream v2p_out(std::ios::binary);
-    auto write_ev = [&](uint64_t ts, uint64_t va, uint64_t pa, uint64_t pages,
-                        v2p_tracefs_event_type_t type) {
-        v2p_tracefs_event_t ev = { ts, va, pa, pages, type };
-        v2p_out.write(reinterpret_cast<const char *>(&ev), sizeof(ev));
-    };
-
-    write_ev(TS_SNAPSHOT, CODE_VPAGE, PFN_CODE_INIT * page_size, 1,
-             V2P_TRACEFS_EVENT_MAP);
-    write_ev(TS_SNAPSHOT, DATA_VPAGE, PFN_DATA_INIT * page_size, 1,
-             V2P_TRACEFS_EVENT_MAP);
-    write_ev(TS_COW_MID_BUF1, DATA_VPAGE, PFN_DATA_COW * page_size, 1,
-             V2P_TRACEFS_EVENT_MAP);
-    write_ev(TS_FAULT_MID_BUF1, FAULT_VPAGE, PFN_FAULT * page_size, 1,
-             V2P_TRACEFS_EVENT_MAP);
-    write_ev(TS_THP_MID_BUF2, THP_BASE_VPAGE, PFN_THP_BASE * page_size, THP_PAGES,
-             V2P_TRACEFS_EVENT_MAP);
-    write_ev(TS_FUTURE_MAP, FUTURE_VPAGE, PFN_FUTURE * page_size, 1,
-             V2P_TRACEFS_EVENT_MAP);
-    write_ev(0, 0, 0, 0, V2P_TRACEFS_EVENT_END);
+    write_v2p_tracefs_event(v2p_out, TIME_SNAPSHOT, CODE_VPAGE, PFN_CODE_INIT * page_size,
+                            1, V2P_TRACEFS_EVENT_MAP);
+    write_v2p_tracefs_event(v2p_out, TIME_SNAPSHOT, DATA_VPAGE, PFN_DATA_INIT * page_size,
+                            1, V2P_TRACEFS_EVENT_MAP);
+    write_v2p_tracefs_event(v2p_out, TIME_COW_MID_BUF1, DATA_VPAGE,
+                            PFN_DATA_COW * page_size, 1, V2P_TRACEFS_EVENT_MAP);
+    write_v2p_tracefs_event(v2p_out, TIME_FAULT_MID_BUF1, FAULT_VPAGE,
+                            PFN_FAULT * page_size, 1, V2P_TRACEFS_EVENT_MAP);
+    write_v2p_tracefs_event(v2p_out, TIME_THP_MID_BUF2, THP_BASE_VPAGE,
+                            PFN_THP_BASE * page_size, THP_PAGES, V2P_TRACEFS_EVENT_MAP);
+    write_v2p_tracefs_event(v2p_out, TIME_FUTURE_MAP, FUTURE_VPAGE,
+                            PFN_FUTURE * page_size, 1, V2P_TRACEFS_EVENT_MAP);
+    write_v2p_tracefs_event(v2p_out, 0, 0, 0, 0, V2P_TRACEFS_EVENT_END);
     std::istringstream v2p_in(v2p_out.str(), std::ios::binary);
 
     std::vector<offline_entry_t> raw;
@@ -6517,34 +6533,34 @@ test_v2p_tracefs_markers_for_page_size(void *drcontext, uint64_t page_size)
     raw.push_back(make_line_size());
     raw.push_back(make_marker(TRACE_MARKER_TYPE_PAGE_SIZE, page_size));
 
-    // Buffer 1 `[TS_BUF1_OPEN, TS_BUF1_CLOSE]`: Instr 1 reads `DATA_ADDR` (still
+    // Buffer 1 `[TIME_BUF1_OPEN, TIME_BUF1_CLOSE]`: Instr 1 reads `DATA_ADDR` (still
     // `PFN_DATA_INIT`); Instr 2 faults on `FAULT_ADDR`, applying the earlier
-    // `TS_COW_MID_BUF1` (`DATA_VPAGE -> PFN_DATA_COW`) event as well.
-    raw.push_back(make_timestamp(TS_BUF1_OPEN));
+    // `TIME_COW_MID_BUF1` (`DATA_VPAGE -> PFN_DATA_COW`) event as well.
+    raw.push_back(make_timestamp(TIME_BUF1_OPEN));
     raw.push_back(make_core());
     raw.push_back(make_block(offs_load, 1));
     raw.push_back(make_memref(DATA_ADDR));
     raw.push_back(make_block(offs_load, 1));
     raw.push_back(make_memref(FAULT_ADDR));
-    raw.push_back(make_timestamp(TS_BUF1_CLOSE));
+    raw.push_back(make_timestamp(TIME_BUF1_CLOSE));
     raw.push_back(make_core());
 
-    // Buffer 2 `[TS_BUF2_OPEN, TS_BUF2_CLOSE]`: Instr 3 reads `DATA_ADDR` (now seeing
-    // `PFN_DATA_COW`, while `TS_THP_MID_BUF2=350` is deferred until `TS_BUF2_CLOSE`);
+    // Buffer 2 `[TIME_BUF2_OPEN, TIME_BUF2_CLOSE]`: Instr 3 reads `DATA_ADDR` (now seeing
+    // `PFN_DATA_COW`, while `TIME_THP_MID_BUF2=350` is deferred until `TIME_BUF2_CLOSE`);
     // Instr 4 reads `DATA_ADDR` again (cached, no markers).
-    raw.push_back(make_timestamp(TS_BUF2_OPEN));
+    raw.push_back(make_timestamp(TIME_BUF2_OPEN));
     raw.push_back(make_core());
     raw.push_back(make_block(offs_load, 1));
     raw.push_back(make_memref(DATA_ADDR));
     raw.push_back(make_block(offs_load, 1));
     raw.push_back(make_memref(DATA_ADDR));
-    raw.push_back(make_timestamp(TS_BUF2_CLOSE));
+    raw.push_back(make_timestamp(TIME_BUF2_CLOSE));
     raw.push_back(make_core());
 
-    // Buffer 3 `[TS_BUF3_OPEN, TS_BUF3_CLOSE]`: THP collapse (`TS_THP_MID_BUF2=350 <=
-    // TS_BUF3_OPEN=400`) is now active; exercises indirect jump, page-straddling load,
-    // and bounded lookahead stopping before `TS_FUTURE_MAP=700`.
-    raw.push_back(make_timestamp(TS_BUF3_OPEN));
+    // Buffer 3 `[TIME_BUF3_OPEN, TIME_BUF3_CLOSE]`: THP collapse (`TIME_THP_MID_BUF2=350
+    // <= TIME_BUF3_OPEN=400`) is now active; exercises indirect jump, page-straddling
+    // load, and bounded lookahead stopping before `TIME_FUTURE_MAP=700`.
+    raw.push_back(make_timestamp(TIME_BUF3_OPEN));
     raw.push_back(make_core());
     raw.push_back(make_block(offs_load, 1));
     raw.push_back(make_memref(DATA_ADDR));
@@ -6557,7 +6573,7 @@ test_v2p_tracefs_markers_for_page_size(void *drcontext, uint64_t page_size)
     raw.push_back(make_memref(FUTURE_ADDR));
     raw.push_back(make_block(offs_load, 1));
     raw.push_back(make_memref(FUTURE_ADDR));
-    raw.push_back(make_timestamp(TS_BUF3_CLOSE));
+    raw.push_back(make_timestamp(TIME_BUF3_CLOSE));
     raw.push_back(make_core());
     raw.push_back(make_exit());
 
@@ -6573,15 +6589,18 @@ test_v2p_tracefs_markers_for_page_size(void *drcontext, uint64_t page_size)
     const addr_t pa_code_init =
         static_cast<addr_t>(PFN_CODE_INIT * page_size + offs_load);
     const addr_t pa_code_thp_load =
-        static_cast<addr_t>((PFN_THP_BASE + 32) * page_size + offs_load);
-    const addr_t pa_data_init = static_cast<addr_t>(PFN_DATA_INIT * page_size + 0x18);
-    const addr_t pa_data_cow = static_cast<addr_t>(PFN_DATA_COW * page_size + 0x18);
-    const addr_t pa_fault = static_cast<addr_t>(PFN_FAULT * page_size + 0x24);
+        static_cast<addr_t>((PFN_THP_BASE + CODE_PAGE_IDX) * page_size + offs_load);
+    const addr_t pa_data_init =
+        static_cast<addr_t>(PFN_DATA_INIT * page_size + DATA_PAGE_OFFS);
+    const addr_t pa_data_cow =
+        static_cast<addr_t>(PFN_DATA_COW * page_size + DATA_PAGE_OFFS);
+    const addr_t pa_fault = static_cast<addr_t>(PFN_FAULT * page_size + FAULT_PAGE_OFFS);
     const addr_t pa_data_thp =
-        static_cast<addr_t>((PFN_THP_BASE + 64) * page_size + 0x18);
-    const addr_t pa_straddle_p0 =
-        static_cast<addr_t>((PFN_THP_BASE + 64) * page_size + page_size - 2);
-    const addr_t pa_straddle_p1 = static_cast<addr_t>((PFN_THP_BASE + 65) * page_size);
+        static_cast<addr_t>((PFN_THP_BASE + DATA_PAGE_IDX) * page_size + DATA_PAGE_OFFS);
+    const addr_t pa_straddle_p0 = static_cast<addr_t>(
+        (PFN_THP_BASE + DATA_PAGE_IDX) * page_size + page_size - STRADDLE_TAIL_BYTES);
+    const addr_t pa_straddle_p1 =
+        static_cast<addr_t>((PFN_THP_BASE + DATA_PAGE_IDX + 1) * page_size);
     const addr_t va_straddle_p1 = static_cast<addr_t>(DATA_VPAGE + page_size);
 
     int idx = 0;
@@ -6596,9 +6615,9 @@ test_v2p_tracefs_markers_for_page_size(void *drcontext, uint64_t page_size)
                     TRACE_MARKER_TYPE_CHUNK_INSTR_COUNT) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PAGE_SIZE,
                     static_cast<addr_t>(page_size)) &&
-        // Chunk #0 (Buffer 1 `[TS_BUF1_OPEN, TS_BUF1_CLOSE]`):
+        // Chunk #0 (Buffer 1 `[TIME_BUF1_OPEN, TIME_BUF1_CLOSE]`):
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP,
-                    TS_BUF1_OPEN) &&
+                    TIME_BUF1_OPEN) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID) &&
         // Instr 1: load `DATA_ADDR` using initial snapshot mappings.
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS,
@@ -6612,8 +6631,8 @@ test_v2p_tracefs_markers_for_page_size(void *drcontext, uint64_t page_size)
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VIRTUAL_ADDRESS,
                     DATA_ADDR) &&
         check_entry(entries, idx, TRACE_TYPE_READ, sizeof(void *), DATA_ADDR) &&
-        // Instr 2: unmapped miss on `FAULT_ADDR` advances through `TS_FAULT_MID_BUF1`
-        // (applying `TS_COW_MID_BUF1` on `DATA_VPAGE` too).
+        // Instr 2: unmapped miss on `FAULT_ADDR` advances through `TIME_FAULT_MID_BUF1`
+        // (applying `TIME_COW_MID_BUF1` on `DATA_VPAGE` too).
         check_entry(entries, idx, TRACE_TYPE_INSTR, -1, pc_load) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS,
                     pa_fault) &&
@@ -6622,21 +6641,22 @@ test_v2p_tracefs_markers_for_page_size(void *drcontext, uint64_t page_size)
         check_entry(entries, idx, TRACE_TYPE_READ, sizeof(void *), FAULT_ADDR) &&
         // `raw2trace` opens the next chunk at the end of a non-delayed-branch block
         // once `cur_chunk_instr_count == chunk_instr_count_`, repeating the active
-        // timestamp (`TS_BUF1_OPEN`) and CPU header before Buffer 1's closing markers.
+        // timestamp (`TIME_BUF1_OPEN`) and CPU header before Buffer 1's closing markers.
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CHUNK_FOOTER) &&
-        // Chunk #1 (Buffer 1 close + Buffer 2 `[TS_BUF2_OPEN, TS_BUF2_CLOSE]`):
+        // Chunk #1 (Buffer 1 close + Buffer 2 `[TIME_BUF2_OPEN, TIME_BUF2_CLOSE]`):
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_RECORD_ORDINAL) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP,
-                    TS_BUF1_OPEN) &&
+                    TIME_BUF1_OPEN) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP,
-                    TS_BUF1_CLOSE) &&
+                    TIME_BUF1_CLOSE) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP,
-                    TS_BUF2_OPEN) &&
+                    TIME_BUF2_OPEN) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID) &&
         // Instr 3: new chunk re-emits code (`PFN_CODE_INIT`) and rolled-forward CoW
-        // data (`PFN_DATA_COW`), while `TS_THP_MID_BUF2=350` waits until `TS_BUF2_CLOSE`.
+        // data (`PFN_DATA_COW`), while `TIME_THP_MID_BUF2=350` waits until
+        // `TIME_BUF2_CLOSE`.
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS,
                     pa_code_init) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VIRTUAL_ADDRESS,
@@ -6652,18 +6672,18 @@ test_v2p_tracefs_markers_for_page_size(void *drcontext, uint64_t page_size)
         check_entry(entries, idx, TRACE_TYPE_INSTR, -1, pc_load) &&
         check_entry(entries, idx, TRACE_TYPE_READ, sizeof(void *), DATA_ADDR) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CHUNK_FOOTER) &&
-        // Chunk #2 (Buffer 2 close + Buffer 3 `[TS_BUF3_OPEN, TS_BUF3_CLOSE]`):
+        // Chunk #2 (Buffer 2 close + Buffer 3 `[TIME_BUF3_OPEN, TIME_BUF3_CLOSE]`):
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_RECORD_ORDINAL) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP,
-                    TS_BUF2_OPEN) &&
+                    TIME_BUF2_OPEN) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP,
-                    TS_BUF2_CLOSE) &&
+                    TIME_BUF2_CLOSE) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP,
-                    TS_BUF3_OPEN) &&
+                    TIME_BUF3_OPEN) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID) &&
-        // Instr 5: THP collapse applied at `TS_BUF3_OPEN=400`.
+        // Instr 5: THP collapse applied at `TIME_BUF3_OPEN=400`.
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS,
                     pa_code_thp_load) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VIRTUAL_ADDRESS,
@@ -6685,7 +6705,7 @@ test_v2p_tracefs_markers_for_page_size(void *drcontext, uint64_t page_size)
         // Chunk #3 (remainder of Buffer 3):
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_RECORD_ORDINAL) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP,
-                    TS_BUF3_OPEN) &&
+                    TIME_BUF3_OPEN) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID) &&
         // Instr 7: page-straddling load emits markers for both spanned pages.
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS,
@@ -6703,7 +6723,7 @@ test_v2p_tracefs_markers_for_page_size(void *drcontext, uint64_t page_size)
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VIRTUAL_ADDRESS,
                     va_straddle_p1) &&
         check_entry(entries, idx, TRACE_TYPE_READ, sizeof(void *), STRADDLE_ADDR) &&
-        // Instr 8: access to FUTURE_ADDR stops at TS_BUF3_CLOSE (< TS_FUTURE_MAP).
+        // Instr 8: access to FUTURE_ADDR stops at TIME_BUF3_CLOSE (< TIME_FUTURE_MAP).
         check_entry(entries, idx, TRACE_TYPE_INSTR, -1, pc_load) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER,
                     TRACE_MARKER_TYPE_PHYSICAL_ADDRESS_NOT_AVAILABLE, FUTURE_ADDR) &&
@@ -6712,11 +6732,12 @@ test_v2p_tracefs_markers_for_page_size(void *drcontext, uint64_t page_size)
         // Chunk #4 (repeated unmapped access in Buffer 3 + trailing exit markers):
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_RECORD_ORDINAL) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP,
-                    TS_BUF3_OPEN) &&
+                    TIME_BUF3_OPEN) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID) &&
-        // Instr 9 & 10: first access to FUTURE_ADDR in Chunk #4 emits NOT_AVAILABLE once,
-        // while the second access in the same chunk/buffer suppresses duplicate
-        // NOT_AVAILABLE output via unmapped_pages_in_buffer.
+        // Instr 9 & 10: first access to FUTURE_ADDR in Chunk #4 emits NOT_AVAILABLE once
+        // using the sentinel cached in current_page_table, while the second access in
+        // the same chunk suppresses duplicate NOT_AVAILABLE output via
+        // page_marked_in_chunk.
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS,
                     pa_code_thp_load) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VIRTUAL_ADDRESS,
@@ -6732,10 +6753,10 @@ test_v2p_tracefs_markers_for_page_size(void *drcontext, uint64_t page_size)
         // Chunk #5 (trailing buffer-close markers and thread exit):
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_RECORD_ORDINAL) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP,
-                    TS_BUF3_OPEN) &&
+                    TIME_BUF3_OPEN) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP,
-                    TS_BUF3_CLOSE) &&
+                    TIME_BUF3_CLOSE) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID) &&
         check_entry(entries, idx, TRACE_TYPE_THREAD_EXIT, -1) &&
         check_entry(entries, idx, TRACE_TYPE_FOOTER, -1) &&

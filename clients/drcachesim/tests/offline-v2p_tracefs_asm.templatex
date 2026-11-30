@@ -21,4 +21,22 @@ Output format:
            7           0: +[0-9WT\.]+ <marker: [0-9WT\.]+ on core [0-9]+>
            8           0: +[0-9WT\.]+ <marker: physical address for following virtual: 0x[0-9a-f][0-9a-f]+>
            9           0: +[0-9WT\.]+ <marker: virtual address for prior physical: 0x[0-9a-f][0-9a-f]+>
-          10           1: +[0-9WT\.]+ ifetch .*
+          10           1: +[0-9WT\.]+ ifetch       4 byte\(s\) @ 0x[0-9a-f]+ 48 83 e4 f0          and    \$0xf0, %rsp
+          11           2: +[0-9WT\.]+ ifetch       5 byte\(s\) @ 0x[0-9a-f]+ b9 00 00 00 00       mov    \$0x00000000, %ecx
+.*
+          22          13: +[0-9WT\.]+ ifetch       2 byte\(s\) @ 0x[0-9a-f]+ f3 a4                rep movsb
+          23          13: +[0-9WT\.]+ <marker: physical address for following virtual: 0x[0-9a-f][0-9a-f]+>
+          24          13: +[0-9WT\.]+ <marker: virtual address for prior physical: 0x[0-9a-f][0-9a-f]+>
+          25          13: +[0-9WT\.]+ read         1 byte\(s\) @ 0x[0-9a-f]+ by PC 0x[0-9a-f]+
+.*
+ +[0-9]+          32: +[0-9WT\.]+ ifetch       [0-9]+ byte\(s\) @ 0x[0-9a-f]+ .*mov    -0x0[0-9a-f]\(%rcx\), %eax
+ +[0-9]+          32: +[0-9WT\.]+ <marker: physical address for following virtual: 0x[0-9a-f][0-9a-f]+>
+ +[0-9]+          32: +[0-9WT\.]+ <marker: virtual address for prior physical: 0x[0-9a-f][0-9a-f]+>
+ +[0-9]+          32: +[0-9WT\.]+ read         4 byte\(s\) @ 0x[0-9a-f]+ by PC 0x[0-9a-f]+
+.*
+Basic counts tool results:
+Total counts:
+.*
+           3 total physical address \+ virtual address marker pairs
+           0 total physical address unavailable markers
+.*

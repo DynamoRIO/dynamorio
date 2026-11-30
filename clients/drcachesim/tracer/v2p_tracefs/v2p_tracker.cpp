@@ -41,6 +41,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string_view>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -52,25 +53,37 @@ namespace dynamorio {
 namespace drmemtrace {
 namespace {
 
-/* -------------------------------------------------------------------------
+/***************************************************************************
  * Pagemap, Tracefs Control & Output Record Helpers
- * ------------------------------------------------------------------------- */
+ */
 
 // `log2(sizeof(struct page))` for Linux's standard 64-byte `struct page` descriptor.
 constexpr uint64_t STRUCT_PAGE_SHIFT = 6;
+constexpr uint64_t STRUCT_PAGE_SIZE = 1ULL << STRUCT_PAGE_SHIFT;
 
 // Offset between Unix epoch (1970) and Windows FILETIME epoch (1601) used by DR
 // raw trace timestamps (`instru_t::get_timestamp()`).
 constexpr uint64_t DR_UTC_TO_EPOCH_MICROS = 11644473600ULL * 1000000ULL;
 
-// `/proc/<pid>/pagemap` entry bits and `/proc/kpageflags` (`KPF_THP`) bit mask.
+// `/proc/<pid>/pagemap` entry bits, `/proc/kpageflags` (`KPF_THP`) bit mask, and
+// canonical kernel address / physical-address bounds.
 constexpr uint64_t PAGEMAP_PRESENT_BIT = 1ULL << 63;
 constexpr uint64_t PAGEMAP_PFN_MASK = (1ULL << 55) - 1;
 constexpr uint64_t KPF_THP_BIT = 1ULL << 22;
+constexpr uint64_t KERNEL_ADDR_SIGN_BIT = 1ULL << 63;
+constexpr uint64_t MAX_VALID_PFN = 1ULL << 52;
+constexpr long MAX_SYSCALL_ERRNO = 4095L;
+
+// Buffer sizes and polling intervals for calibration, `/proc/<pid>/smaps` parsing, and
+// `trace_pipe` draining.
+constexpr size_t CALIBRATION_READ_CHUNK_BYTES = 4096;
+constexpr size_t SMAPS_LINE_BUF_BYTES = 512;
+constexpr size_t TID_BUF_BYTES = 32;
+constexpr int PIPE_POLL_TIMEOUT_MS = 10;
 
 // Writes `val` to a tracefs control file at `path` (truncating or appending).
 bool
-write_tracefs_file(const std::string &path, const std::string &val, bool append = false)
+write_tracefs_file(const std::string &path, std::string_view val, bool append = false)
 {
     int fd = open(path.c_str(), O_WRONLY | (append ? O_APPEND : O_TRUNC) | O_CLOEXEC);
     if (fd < 0)
@@ -86,7 +99,7 @@ file_t
 posix_open_file(const char *fname, uint mode_flags)
 {
     int flags = O_WRONLY | O_CREAT | O_CLOEXEC;
-    flags |= (mode_flags & DR_FILE_WRITE_REQUIRE_NEW) != 0 ? O_EXCL : O_TRUNC;
+    flags |= TESTANY(DR_FILE_WRITE_REQUIRE_NEW, mode_flags) ? O_EXCL : O_TRUNC;
     return open(fname, flags, 0644);
 }
 
@@ -109,7 +122,8 @@ mmap_temp_page(uint64_t page_size, int prot)
 {
     long ret =
         syscall(SYS_mmap, nullptr, page_size, prot, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    return (ret <= 0 && ret >= -4095L) ? nullptr : reinterpret_cast<void *>(ret);
+    return (ret <= 0 && ret >= -MAX_SYSCALL_ERRNO) ? nullptr
+                                                   : reinterpret_cast<void *>(ret);
 }
 
 // Reads `/proc/<pid>/pagemap` for `vaddr` and returns its resident PFN, or 0 if absent.
@@ -123,39 +137,76 @@ lookup_pagemap_pfn(pid_t pid, uint64_t vaddr, uint64_t page_size)
     uint64_t entry = 0;
     off_t off = static_cast<off_t>((vaddr / page_size) * sizeof(uint64_t));
     bool ok = pread(fd, &entry, sizeof(entry), off) == sizeof(entry) &&
-        (entry & PAGEMAP_PRESENT_BIT) != 0;
+        TESTANY(PAGEMAP_PRESENT_BIT, entry);
     close(fd);
     return ok ? (entry & PAGEMAP_PFN_MASK) : 0;
 }
 
 // Parses an unsigned 64-bit integer value following whitespace-bounded `key` in `line`.
 bool
-extract_u64_field(const std::string &line, const char *key, uint64_t &out, int base,
-                  size_t start_pos)
+extract_u64_field(const char *line, const char *key, uint64_t &out, int base,
+                  const char *search_start)
 {
-    const int saved_errno = errno;
     const size_t key_len = strlen(key);
-    for (size_t pos = start_pos; (pos = line.find(key, pos)) != std::string::npos;
-         ++pos) {
-        if (pos > 0 && line[pos - 1] != ' ' && line[pos - 1] != '\t')
+    for (const char *pos = search_start; (pos = strstr(pos, key)) != nullptr; ++pos) {
+        if (pos > line && *(pos - 1) != ' ' && *(pos - 1) != '\t')
             continue;
-        const char *start = line.c_str() + pos + key_len;
-        char *end = nullptr;
-        errno = 0;
-        out = strtoull(start, &end, base);
-        const bool ok = end != start && errno == 0;
-        errno = saved_errno;
-        return ok;
+        const char *start = pos + key_len;
+        const char *fmt =
+            (base == 16 ||
+             (base == 0 && start[0] == '0' && (start[1] == 'x' || start[1] == 'X')))
+            ? "%llx"
+            : "%llu";
+        unsigned long long val = 0;
+        if (dr_sscanf(start, fmt, &val) != 1)
+            return false;
+        out = static_cast<uint64_t>(val);
+        return true;
     }
-    errno = saved_errno;
     return false;
 }
 
 } // namespace
 
-/* -------------------------------------------------------------------------
+/***************************************************************************
  * Tracker Lifecycle & Tracefs Instance Setup
- * ------------------------------------------------------------------------- */
+ */
+
+void
+v2p_tracker_t::destroy_page_table()
+{
+    if (page_table_initialized_) {
+        hashtable_delete(&current_page_table_);
+        page_table_initialized_ = false;
+    }
+}
+
+bool
+v2p_tracker_t::tracefs_setup_failed()
+{
+    cleanup_kernel_tracing();
+    destroy_page_table();
+    out_buf_count_ = 0;
+    if (out_file_ != INVALID_FILE) {
+        close_file_func_(out_file_);
+        out_file_ = INVALID_FILE;
+    }
+    return false;
+}
+
+bool
+v2p_tracker_t::register_probe(const std::string &kprobe_events_path,
+                              const std::string &suffix, const std::string &base,
+                              const std::string &def)
+{
+    std::string name = base + suffix;
+    if (!write_tracefs_file(kprobe_events_path, "p:kprobes/" + name + " " + def + "\n",
+                            /*append=*/true)) {
+        return false;
+    }
+    registered_probes_.push_back(name);
+    return true;
+}
 
 bool
 v2p_tracker_t::start(pid_t pid, const std::string &output_path, uint32_t buffer_size_kb,
@@ -164,6 +215,7 @@ v2p_tracker_t::start(pid_t pid, const std::string &output_path, uint32_t buffer_
                      drmemtrace_close_file_func_t close_file_func)
 {
     stop();
+    destroy_page_table();
     target_pid_ = pid;
     vmemmap_base_ = 0;
     tracked_mm_ = 0;
@@ -171,8 +223,7 @@ v2p_tracker_t::start(pid_t pid, const std::string &output_path, uint32_t buffer_
     open_file_func_ = open_file_func;
     write_file_func_ = write_file_func;
     close_file_func_ = close_file_func;
-    pipe_remainder_.clear();
-    current_page_table_.clear();
+    pipe_remainder_len_ = 0;
 
     if (open_file_func_ == nullptr || write_file_func_ == nullptr ||
         close_file_func_ == nullptr) {
@@ -188,14 +239,14 @@ v2p_tracker_t::start(pid_t pid, const std::string &output_path, uint32_t buffer_
     pmd_pages_ = page_size_ / sizeof(uint64_t);
     pmd_size_ = pmd_pages_ * page_size_;
     int kmaj = 0, kmin = 0;
-    struct utsname uts = {};
+    struct utsname uts = { };
     if (uname(&uts) != 0 || sscanf(uts.release, "%d.%d", &kmaj, &kmin) != 2 ||
         (kmaj < 5 || (kmaj == 5 && kmin < 4))) {
         return false;
     }
 
     // Locate the mounted tracefs root directory (`instances` support required).
-    struct stat st = {};
+    struct stat st = { };
     if (stat("/sys/kernel/tracing/instances", &st) == 0)
         tracefs_root_ = "/sys/kernel/tracing";
     else if (stat("/sys/kernel/debug/tracing/instances", &st) == 0)
@@ -210,26 +261,17 @@ v2p_tracker_t::start(pid_t pid, const std::string &output_path, uint32_t buffer_
     if (out_file_ == INVALID_FILE)
         return false;
 
-    auto fail = [this]() {
-        cleanup_kernel_tracing();
-        out_buf_count_ = 0;
-        if (out_file_ != INVALID_FILE) {
-            close_file_func_(out_file_);
-            out_file_ = INVALID_FILE;
-        }
-        return false;
-    };
-
     // Pre-clean any leftover instance or kprobes from a recycled PID killed via
     // `SIGKILL`, then create a fresh isolated tracefs instance directory.
     const std::string sfx = "_" + std::to_string(pid);
     instance_dir_ = tracefs_root_ + "/instances/drmemtrace_v2p" + sfx;
+    notrace_pid_path_ = instance_dir_ + "/set_event_notrace_pid";
     registered_probes_ = { "anon_new" + sfx, "anon_ptes" + sfx, "anon_pmd" + sfx };
     kernel_tracing_active_ = true;
     cleanup_kernel_tracing();
     kernel_tracing_active_ = true;
     if (mkdir(instance_dir_.c_str(), 0755) != 0 && errno != EEXIST)
-        return fail();
+        return tracefs_setup_failed();
 
     // Configure the instance ring buffer: use `CLOCK_TAI` on Linux 5.19+ (unaffected by
     // NTP slew) or `CLOCK_MONOTONIC`, and track child threads via `event-fork`.
@@ -244,14 +286,14 @@ v2p_tracker_t::start(pid_t pid, const std::string &output_path, uint32_t buffer_
          !write_tracefs_file(instance_dir_ + "/buffer_size_kb",
                              std::to_string(buffer_size_kb))) ||
         !write_tracefs_file(instance_dir_ + "/options/event-fork", "1")) {
-        return fail();
+        return tracefs_setup_failed();
     }
 
     // Measure the offset from tracefs timestamps to DR's UTC/FILETIME microsecond clock.
-    struct timespec clk_ts = {}, real_ts = {};
+    struct timespec clk_ts = { }, real_ts = { };
     if (clock_gettime(use_tai ? CLOCK_TAI : CLOCK_MONOTONIC, &clk_ts) != 0 ||
         clock_gettime(CLOCK_REALTIME, &real_ts) != 0) {
-        return fail();
+        return tracefs_setup_failed();
     }
     clock_offset_us_ = (real_ts.tv_sec * 1000000ULL + real_ts.tv_nsec / 1000ULL +
                         DR_UTC_TO_EPOCH_MICROS) -
@@ -273,34 +315,26 @@ v2p_tracker_t::start(pid_t pid, const std::string &output_path, uint32_t buffer_
     // Linux 5.4-5.19 (rbtree VMA layout), `vm_area_struct::vm_mm` is at `+64`.
     const std::string mm_off = (kmaj > 6 || (kmaj == 6 && kmin >= 1)) ? "+16" : "+64";
     const std::string kp = tracefs_root_ + "/kprobe_events";
-    auto reg_probe = [&](const std::string &base, const std::string &def) {
-        std::string name = base + sfx;
-        if (!write_tracefs_file(kp, "p:kprobes/" + name + " " + def + "\n",
-                                /*append=*/true)) {
-            return false;
-        }
-        registered_probes_.push_back(name);
-        return true;
-    };
-    use_folio_anon_ = reg_probe("anon_new",
-                                "folio_add_new_anon_rmap page=$arg1:x64 mm=" + mm_off +
-                                    "($arg2):x64 vaddr=$arg3:x64");
+    use_folio_anon_ =
+        register_probe(kp, sfx, "anon_new",
+                       "folio_add_new_anon_rmap page=$arg1:x64 mm=" + mm_off +
+                           "($arg2):x64 vaddr=$arg3:x64");
     if (use_folio_anon_) {
-        if (!reg_probe("anon_ptes",
-                       "folio_add_anon_rmap_ptes page=$arg2:x64 mm=" + mm_off +
-                           "($arg4):x64 vaddr=$arg5:x64 nr=$arg3:u32") ||
-            !reg_probe("anon_pmd",
-                       "folio_add_anon_rmap_pmd page=$arg2:x64 mm=" + mm_off +
-                           "($arg3):x64 vaddr=$arg4:x64")) {
-            return fail();
+        if (!register_probe(kp, sfx, "anon_ptes",
+                            "folio_add_anon_rmap_ptes page=$arg2:x64 mm=" + mm_off +
+                                "($arg4):x64 vaddr=$arg5:x64 nr=$arg3:u32") ||
+            !register_probe(kp, sfx, "anon_pmd",
+                            "folio_add_anon_rmap_pmd page=$arg2:x64 mm=" + mm_off +
+                                "($arg3):x64 vaddr=$arg4:x64")) {
+            return tracefs_setup_failed();
         }
-    } else if (!reg_probe("anon_new",
-                          "page_add_new_anon_rmap page=$arg1:x64 mm=" + mm_off +
-                              "($arg2):x64 vaddr=$arg3:x64 comp=$arg4:u8") ||
-               !reg_probe("anon_ptes",
-                          "page_add_anon_rmap page=$arg1:x64 mm=" + mm_off +
-                              "($arg2):x64 vaddr=$arg3:x64")) {
-        return fail();
+    } else if (!register_probe(kp, sfx, "anon_new",
+                               "page_add_new_anon_rmap page=$arg1:x64 mm=" + mm_off +
+                                   "($arg2):x64 vaddr=$arg3:x64 comp=$arg4:u8") ||
+               !register_probe(kp, sfx, "anon_ptes",
+                               "page_add_anon_rmap page=$arg1:x64 mm=" + mm_off +
+                                   "($arg2):x64 vaddr=$arg3:x64")) {
+        return tracefs_setup_failed();
     }
     kpageflags_fd_ = open("/proc/kpageflags", O_RDONLY | O_CLOEXEC);
 
@@ -309,23 +343,27 @@ v2p_tracker_t::start(pid_t pid, const std::string &output_path, uint32_t buffer_
     trace_pipe_fd_ =
         open((instance_dir_ + "/trace_pipe").c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (trace_pipe_fd_ < 0 || !calibrate_vmemmap_base())
-        return fail();
+        return tracefs_setup_failed();
 
     // Install kernel-side `mm == tracked_mm_` filters on all registered probes and turn
     // on ring-buffer recording BEFORE scanning `/proc/<pid>/pagemap` so any concurrent
     // page fault or `khugepaged` THP collapse during the scan is captured.
     char mm_flt[64];
-    snprintf(mm_flt, sizeof(mm_flt), "mm == 0x%" PRIx64, tracked_mm_);
+    dr_snprintf(mm_flt, BUFFER_SIZE_ELEMENTS(mm_flt), "mm == 0x%" PRIx64, tracked_mm_);
+    NULL_TERMINATE_BUFFER(mm_flt);
     for (const std::string &p : registered_probes_) {
         std::string ev = instance_dir_ + "/events/kprobes/" + p;
         if (!write_tracefs_file(ev + "/filter", mm_flt) ||
             !write_tracefs_file(ev + "/enable", "1")) {
-            return fail();
+            return tracefs_setup_failed();
         }
     }
     if (!write_tracefs_file(instance_dir_ + "/tracing_on", "1"))
-        return fail();
+        return tracefs_setup_failed();
 
+    hashtable_init_ex(&current_page_table_, PAGE_TABLE_INIT_BITS, HASH_INTPTR,
+                      /*str_dup=*/false, /*synch=*/false, nullptr, nullptr, nullptr);
+    page_table_initialized_ = true;
     snapshot_pagemap();
 
     // Spawn the background client reader thread to drain trace_pipe_fd_ continuously.
@@ -337,7 +375,7 @@ v2p_tracker_t::start(pid_t pid, const std::string &output_path, uint32_t buffer_
     if (!dr_create_client_thread(&v2p_tracker_t::reader_thread_entry, this)) {
         thread_running_.store(false, std::memory_order_release);
         running_.store(false, std::memory_order_release);
-        return fail();
+        return tracefs_setup_failed();
     }
     return true;
 }
@@ -382,21 +420,25 @@ v2p_tracker_t::calibrate_vmemmap_base()
 
     // Drain `trace_pipe` directly so the temporary calibration page is not recorded in
     // `v2p.bin`.
-    char chunk[4096];
+    char chunk[CALIBRATION_READ_CHUNK_BYTES];
     std::string buf;
     for (ssize_t n = 0; (n = read(trace_pipe_fd_, chunk, sizeof(chunk))) > 0;)
         buf.append(chunk, static_cast<size_t>(n));
 
+    const char *buf_cstr = buf.c_str();
+    const uint64_t page_offset = cal_pfn << STRUCT_PAGE_SHIFT;
     uint64_t page = 0, mm = 0, va = 0;
-    if (cal_pfn != 0 && extract_u64_field(buf, "vaddr=", va, 16, 0) &&
+    if (cal_pfn != 0 && extract_u64_field(buf_cstr, "vaddr=", va, 16, buf_cstr) &&
         ALIGN_BACKWARD(va, page_size_) == cal_addr &&
-        extract_u64_field(buf, "page=", page, 16, 0) &&
-        extract_u64_field(buf, "mm=", mm, 16, 0) && (mm >> 63) != 0 &&
-        page > (cal_pfn << STRUCT_PAGE_SHIFT)) {
-        uint64_t base = page - (cal_pfn << STRUCT_PAGE_SHIFT);
-        if ((base >> 63) != 0 && (base & ((1ULL << STRUCT_PAGE_SHIFT) - 1)) == 0) {
-            vmemmap_base_ = base;
-            tracked_mm_ = mm;
+        extract_u64_field(buf_cstr, "page=", page, 16, buf_cstr) &&
+        extract_u64_field(buf_cstr, "mm=", mm, 16, buf_cstr) &&
+        TESTANY(KERNEL_ADDR_SIGN_BIT, mm)) {
+        if (page > page_offset) {
+            uint64_t base = page - page_offset;
+            if (TESTANY(KERNEL_ADDR_SIGN_BIT, base) && ALIGNED(base, STRUCT_PAGE_SIZE)) {
+                vmemmap_base_ = base;
+                tracked_mm_ = mm;
+            }
         }
     }
     return vmemmap_base_ != 0 && tracked_mm_ != 0;
@@ -424,13 +466,13 @@ v2p_tracker_t::snapshot_pagemap()
         bool has_pmd_thp = false;
     };
     std::vector<vma_desc_t> vmas;
-    char line[512];
+    char line[SMAPS_LINE_BUF_BYTES];
     while (maps != nullptr && pm_fd >= 0 && fgets(line, sizeof(line), maps) != nullptr) {
         uint64_t s = 0, e = 0, kb = 0;
         if (isxdigit(static_cast<unsigned char>(line[0])) &&
             sscanf(line, "%" SCNx64 "-%" SCNx64, &s, &e) == 2) {
-            // Skip kernel-space pseudo-VMAs such as `[vsyscall]` (`>= 0xffff8000...`).
-            if (s < 0xffff800000000000ULL && e > s)
+            // Skip kernel-space pseudo-VMAs such as `[vsyscall]` (high-half addresses).
+            if (!TESTANY(KERNEL_ADDR_SIGN_BIT, s) && e > s)
                 vmas.push_back({ s, e, !have_smaps });
         } else if (!vmas.empty() &&
                    (strncmp(line, "AnonHugePages:", 14) == 0 ||
@@ -443,7 +485,7 @@ v2p_tracker_t::snapshot_pagemap()
 
     // Step 2: Read `pagemap` in up to PMD-aligned batches across each VMA so pre-
     // existing PMD THP mappings are recorded as contiguous multi-page spans before
-    // falling back to per-page PTE bindings.
+    // falling back to per-page PTE mappings.
     std::vector<uint64_t> entries(pmd_pages_);
     for (const vma_desc_t &vma : vmas) {
         for (uint64_t va = vma.start; va < vma.end;) {
@@ -460,27 +502,27 @@ v2p_tracker_t::snapshot_pagemap()
             // PFNs backed by a `KPF_THP` compound page.
             uint64_t base_pfn = entries[0] & PAGEMAP_PFN_MASK;
             uint64_t kpf = 0;
-            bool is_pmd_contig = n == pmd_pages_ && (va & (pmd_size_ - 1)) == 0 &&
-                (entries[0] & PAGEMAP_PRESENT_BIT) != 0 && base_pfn != 0 &&
-                (base_pfn & (pmd_pages_ - 1)) == 0;
+            bool is_pmd_contig = n == pmd_pages_ && ALIGNED(va, pmd_size_) &&
+                TESTANY(PAGEMAP_PRESENT_BIT, entries[0]) && base_pfn != 0 &&
+                ALIGNED(base_pfn, pmd_pages_);
             for (size_t i = 1; is_pmd_contig && i < pmd_pages_; ++i) {
-                is_pmd_contig = (entries[i] & PAGEMAP_PRESENT_BIT) != 0 &&
+                is_pmd_contig = TESTANY(PAGEMAP_PRESENT_BIT, entries[i]) &&
                     (entries[i] & PAGEMAP_PFN_MASK) == base_pfn + i;
             }
             if (is_pmd_contig && vma.has_pmd_thp && kpf_fd >= 0 &&
                 pread(kpf_fd, &kpf, sizeof(kpf),
                       static_cast<off_t>(base_pfn * sizeof(uint64_t))) == sizeof(kpf) &&
-                (kpf & KPF_THP_BIT) != 0) {
-                bind_pages(0, va, base_pfn * page_size_, pmd_pages_);
+                TESTANY(KPF_THP_BIT, kpf)) {
+                record_page_mapping(0, va, base_pfn * page_size_, pmd_pages_);
                 va += pmd_size_;
                 continue;
             }
 
-            // Otherwise bind each resident base page in the batch individually.
+            // Otherwise record each resident base page in the batch individually.
             for (size_t i = 0; i < n; ++i) {
                 uint64_t pfn = entries[i] & PAGEMAP_PFN_MASK;
-                if ((entries[i] & PAGEMAP_PRESENT_BIT) != 0 && pfn != 0)
-                    bind_pages(0, va + i * page_size_, pfn * page_size_, 1);
+                if (TESTANY(PAGEMAP_PRESENT_BIT, entries[i]) && pfn != 0)
+                    record_page_mapping(0, va + i * page_size_, pfn * page_size_, 1);
             }
             va += n * page_size_;
         }
@@ -499,20 +541,22 @@ v2p_tracker_t::snapshot_pagemap()
 // a V2P_TRACEFS_EVENT_MAP event whenever at least one covered base page changed
 // physical frame.
 void
-v2p_tracker_t::bind_pages(uint64_t timestamp_us, uint64_t aligned_vaddr,
-                          uint64_t aligned_paddr, uint64_t page_count)
+v2p_tracker_t::record_page_mapping(uint64_t timestamp_us, uint64_t aligned_vaddr,
+                                   uint64_t aligned_paddr, uint64_t page_count)
 {
-    if (page_count == 0)
+    if (page_count == 0 || !page_table_initialized_)
         return;
     bool changed = false;
     for (uint64_t i = 0; i < page_count; ++i) {
         uint64_t va = aligned_vaddr + i * page_size_;
         uint64_t pa = aligned_paddr + i * page_size_;
-        auto it = current_page_table_.find(va);
-        if (it == current_page_table_.end() || it->second != pa) {
-            current_page_table_[va] = pa;
+        // Set bit 0 so physical address 0 is distinct from a lookup miss (NULL); all
+        // physical page addresses are page-aligned so bit 0 is always free.
+        void *encoded_pa = reinterpret_cast<void *>(pa | 1);
+        void *prev = hashtable_add_replace(&current_page_table_,
+                                           reinterpret_cast<void *>(va), encoded_pa);
+        if (prev != encoded_pa)
             changed = true;
-        }
     }
     if (changed) {
         emit_event(timestamp_us, aligned_vaddr, aligned_paddr, page_count,
@@ -609,6 +653,7 @@ v2p_tracker_t::stop()
         registered_probes_.clear();
         kernel_tracing_active_ = false;
         thread_running_.store(false, std::memory_order_release);
+        destroy_page_table();
         return;
     }
 
@@ -616,8 +661,7 @@ v2p_tracker_t::stop()
     if (kernel_tracing_active_)
         write_tracefs_file(instance_dir_ + "/tracing_on", "0");
 
-    // Signal the client reader thread to finish its final drain and park safely so
-    // DynamoRIO's post-exit thread synch terminates and cleans it up cleanly.
+    // Signal the client reader thread to finish its final drain and exit.
     stop_requested_.store(true, std::memory_order_release);
     if (thread_running_.exchange(false, std::memory_order_acq_rel)) {
         while (!thread_drained_.load(std::memory_order_acquire))
@@ -628,6 +672,7 @@ v2p_tracker_t::stop()
     }
 
     cleanup_kernel_tracing();
+    destroy_page_table();
 
     // Write the end-of-stream sentinel and flush before closing `raw/v2p.bin`.
     if (out_file_ != INVALID_FILE) {
@@ -639,9 +684,9 @@ v2p_tracker_t::stop()
     }
 }
 
-/* -------------------------------------------------------------------------
+/***************************************************************************
  * Background Trace-Pipe Reader & Event Parsing
- * ------------------------------------------------------------------------- */
+ */
 
 // Reads available non-blocking bytes from `trace_pipe_fd_`, reassembling partial lines
 // across reads in `pipe_remainder_` and dispatching each complete line.
@@ -650,12 +695,34 @@ v2p_tracker_t::drain_pipe()
 {
     if (trace_pipe_fd_ < 0)
         return;
-    char chunk[16384];
-    for (ssize_t n = 0; (n = read(trace_pipe_fd_, chunk, sizeof(chunk))) > 0;) {
-        pipe_remainder_.append(chunk, static_cast<size_t>(n));
-        for (size_t nl = 0; (nl = pipe_remainder_.find('\n')) != std::string::npos;) {
-            process_trace_line(pipe_remainder_.substr(0, nl));
-            pipe_remainder_.erase(0, nl + 1);
+    for (;;) {
+        size_t avail = PIPE_REMAINDER_CAP - 1 - pipe_remainder_len_;
+        if (avail == 0) {
+            // Discard an unexpectedly oversized unterminated line rather than stalling.
+            pipe_remainder_len_ = 0;
+            avail = PIPE_REMAINDER_CAP - 1;
+        }
+        ssize_t n = read(trace_pipe_fd_, pipe_remainder_ + pipe_remainder_len_, avail);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            break;
+        pipe_remainder_len_ += static_cast<size_t>(n);
+
+        size_t pos = 0;
+        while (pos < pipe_remainder_len_) {
+            char *nl = static_cast<char *>(
+                memchr(pipe_remainder_ + pos, '\n', pipe_remainder_len_ - pos));
+            if (nl == nullptr)
+                break;
+            *nl = '\0';
+            process_trace_line(pipe_remainder_ + pos);
+            pos = static_cast<size_t>(nl - pipe_remainder_) + 1;
+        }
+        if (pos > 0) {
+            pipe_remainder_len_ -= pos;
+            if (pipe_remainder_len_ > 0)
+                memmove(pipe_remainder_, pipe_remainder_ + pos, pipe_remainder_len_);
         }
     }
     flush_out_buf();
@@ -672,6 +739,7 @@ v2p_tracker_t::init_for_testing(pid_t pid, const std::string &output_path,
                                 uint64_t page_size)
 {
     stop();
+    destroy_page_table();
     if (page_size < sizeof(uint64_t) || !IS_POWER_OF_2(page_size))
         return false;
     target_pid_ = pid;
@@ -685,47 +753,87 @@ v2p_tracker_t::init_for_testing(pid_t pid, const std::string &output_path,
     open_file_func_ = open_file_func != nullptr ? open_file_func : posix_open_file;
     write_file_func_ = write_file_func != nullptr ? write_file_func : posix_write_file;
     close_file_func_ = close_file_func != nullptr ? close_file_func : posix_close_file;
-    pipe_remainder_.clear();
-    current_page_table_.clear();
+    pipe_remainder_len_ = 0;
     out_file_ = open_file_func_(output_path.c_str(),
                                 DR_FILE_WRITE_OVERWRITE IF_UNIX(| DR_FILE_CLOSE_ON_FORK));
     if (out_file_ == INVALID_FILE)
         return false;
+    hashtable_init_ex(&current_page_table_, PAGE_TABLE_INIT_BITS, HASH_INTPTR,
+                      /*str_dup=*/false, /*synch=*/false, nullptr, nullptr, nullptr);
+    page_table_initialized_ = true;
     running_.store(true, std::memory_order_release);
     return true;
 }
 
 // Parses one `trace_pipe` event line (`<comm>-<tid> [<cpu>] <flags> <secs>.<usecs>:
 // anon_{new,ptes,pmd}_<pid>: ...`), filters by `tracked_mm_`, converts `page=` to its
-// physical frame via `vmemmap_base_`, and binds the base-page run or PMD THP folio.
+// physical frame via `vmemmap_base_`, and records the base-page run or PMD THP folio.
 void
-v2p_tracker_t::process_trace_line(const std::string &line)
+v2p_tracker_t::process_trace_line(const char *line)
 {
-    const std::string sfx = "_" + std::to_string(target_pid_) + ":";
+    // Match `: anon_{new,pmd,ptes}_<target_pid>:` to identify which probe fired.
     bool is_new = false, is_pmd = false, is_ptes = false;
-    size_t ev = line.find(": anon_new" + sfx);
-    if (ev != std::string::npos) {
-        is_new = true;
-    } else if ((ev = line.find(": anon_pmd" + sfx)) != std::string::npos) {
-        is_pmd = true;
-    } else if ((ev = line.find(": anon_ptes" + sfx)) != std::string::npos) {
-        is_ptes = true;
-    } else {
-        return;
+    const char *ev = nullptr;
+    static constexpr char PROBE_PREFIX[] = ": anon_";
+    static constexpr size_t PROBE_PREFIX_LEN = sizeof(PROBE_PREFIX) - 1;
+    for (const char *p = line; (p = strstr(p, PROBE_PREFIX)) != nullptr;
+         p += PROBE_PREFIX_LEN) {
+        const char *rest = p + PROBE_PREFIX_LEN;
+        bool matched_new = false, matched_pmd = false, matched_ptes = false;
+        if (strncmp(rest, "new_", 4) == 0) {
+            matched_new = true;
+            rest += 4;
+        } else if (strncmp(rest, "pmd_", 4) == 0) {
+            matched_pmd = true;
+            rest += 4;
+        } else if (strncmp(rest, "ptes_", 5) == 0) {
+            matched_ptes = true;
+            rest += 5;
+        } else {
+            continue;
+        }
+        int pid = 0;
+        char colon = '\0';
+        if (rest[0] >= '0' && rest[0] <= '9' &&
+            dr_sscanf(rest, "%d%c", &pid, &colon) == 2 && pid == target_pid_ &&
+            colon == ':') {
+            ev = p;
+            is_new = matched_new;
+            is_pmd = matched_pmd;
+            is_ptes = matched_ptes;
+            break;
+        }
     }
-
-    // Ignore any page faults generated by the reader thread itself.
-    pid_t rtid = reader_tid_.load(std::memory_order_relaxed);
-    size_t ts_p = line.rfind(' ', ev - 1);
-    if (ts_p == std::string::npos ||
-        (rtid > 0 && line.find("-" + std::to_string(rtid) + " [") < ts_p)) {
+    if (ev == nullptr)
         return;
+
+    // Find the whitespace separating the flags from `<secs>.<usecs>:` and ignore any
+    // page faults generated by the reader thread itself (`<comm>-<tid> [<cpu>]`).
+    const char *ts_p =
+        static_cast<const char *>(memrchr(line, ' ', static_cast<size_t>(ev - line)));
+    if (ts_p == nullptr)
+        return;
+    pid_t rtid = reader_tid_.load(std::memory_order_acquire);
+    if (rtid > 0) {
+        const char *bracket = static_cast<const char *>(
+            memrchr(line, '[', static_cast<size_t>(ts_p - line)));
+        if (bracket != nullptr) {
+            const char *dash = static_cast<const char *>(
+                memrchr(line, '-', static_cast<size_t>(bracket - line)));
+            int line_tid = 0;
+            if (dash != nullptr && dash[1] >= '0' && dash[1] <= '9' &&
+                dr_sscanf(dash + 1, "%d", &line_tid) == 1 && line_tid == rtid) {
+                return;
+            }
+        }
     }
 
     // Parse the `<secs>.<usecs>:` kernel clock timestamp and convert to DR UTC micros.
     unsigned long long secs = 0, usecs = 0;
-    if (sscanf(line.c_str() + ts_p + 1, "%llu.%llu:", &secs, &usecs) != 2)
+    char colon = '\0';
+    if (dr_sscanf(ts_p + 1, "%llu.%llu%c", &secs, &usecs, &colon) != 3 || colon != ':') {
         return;
+    }
     uint64_t ts_us = secs * 1000000ULL + usecs + clock_offset_us_;
 
     // Verify `mm == tracked_mm_` and translate `page=` to its physical frame number.
@@ -736,7 +844,7 @@ v2p_tracker_t::process_trace_line(const std::string &line)
         return;
     }
     uint64_t pfn = (page_ptr - vmemmap_base_) >> STRUCT_PAGE_SHIFT;
-    if (pfn >= (1ULL << 52))
+    if (pfn >= MAX_VALID_PFN)
         return;
 
     // Determine page count: `anon_pmd` is always a PMD THP collapse (`pmd_pages_`
@@ -747,50 +855,46 @@ v2p_tracker_t::process_trace_line(const std::string &line)
     if (!is_pmd_thp && is_new && !use_folio_anon_) {
         is_pmd_thp = extract_u64_field(line, "comp=", comp, 0, ev) && comp != 0;
     } else if (!is_pmd_thp && (!is_ptes || !extract_u64_field(line, "nr=", nr, 0, ev)) &&
-               (vaddr & (pmd_size_ - 1)) == 0 && (pfn & (pmd_pages_ - 1)) == 0 &&
+               ALIGNED(vaddr, pmd_size_) && ALIGNED(pfn, pmd_pages_) &&
                kpageflags_fd_ >= 0) {
         uint64_t kpf = 0;
         off_t off = static_cast<off_t>(pfn * sizeof(uint64_t));
         is_pmd_thp = pread(kpageflags_fd_, &kpf, sizeof(kpf), off) == sizeof(kpf) &&
-            (kpf & KPF_THP_BIT) != 0;
+            TESTANY(KPF_THP_BIT, kpf);
     }
 
     uint64_t align_size = is_pmd_thp ? pmd_size_ : page_size_;
     uint64_t pages = is_pmd_thp ? pmd_pages_ : nr;
-    bind_pages(ts_us, ALIGN_BACKWARD(vaddr, align_size),
-               ALIGN_BACKWARD(pfn * page_size_, align_size), pages);
+    record_page_mapping(ts_us, ALIGN_BACKWARD(vaddr, align_size),
+                        ALIGN_BACKWARD(pfn * page_size_, align_size), pages);
 }
 
 // Entry point for the background client reader thread: marks itself non-suspendable by
 // DR synchall during tracing, excludes its own TID from tracefs, and polls trace_pipe
-// until stop(). Rather than returning at exit (where client_thread_run()'s
-// enter_threadexit() lock acquisition races against DR's post-exit
-// synch_with_threads_at_exit()), it re-enables suspension and parks in dr_sleep() so
-// DR cleanly terminates and cleans up the thread after event_exit.
+// until stop().
 void
 v2p_tracker_t::reader_thread_entry(void *arg)
 {
     auto *self = static_cast<v2p_tracker_t *>(arg);
     dr_client_thread_set_suspendable(false);
     pid_t tid = static_cast<pid_t>(syscall(SYS_gettid));
-    write_tracefs_file(self->instance_dir_ + "/set_event_notrace_pid",
-                       std::to_string(tid) + "\n", /*append=*/true);
+    char tid_buf[TID_BUF_BYTES];
+    dr_snprintf(tid_buf, BUFFER_SIZE_ELEMENTS(tid_buf), "%d\n", tid);
+    NULL_TERMINATE_BUFFER(tid_buf);
+    write_tracefs_file(self->notrace_pid_path_, tid_buf, /*append=*/true);
     self->reader_tid_.store(tid, std::memory_order_release);
 
     while (!self->stop_requested_.load(std::memory_order_acquire)) {
         struct pollfd pfd = { self->trace_pipe_fd_, POLLIN, 0 };
-        if (poll(&pfd, 1, 10) > 0)
+        if (poll(&pfd, 1, PIPE_POLL_TIMEOUT_MS) > 0)
             self->drain_pipe();
     }
 
     // Perform one final drain after tracing_on was set to 0, re-enable DR suspension,
-    // signal stop() to finish closing raw/v2p.bin, and park in dr_sleep() until DR
-    // terminates client threads after event_exit.
+    // signal stop() to finish closing raw/v2p.bin, and return.
     self->drain_pipe();
     dr_client_thread_set_suspendable(true);
     self->thread_drained_.store(true, std::memory_order_release);
-    while (true)
-        dr_sleep(1000);
 }
 
 } // namespace drmemtrace

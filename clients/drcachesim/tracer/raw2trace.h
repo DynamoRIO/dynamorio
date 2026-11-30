@@ -818,22 +818,22 @@ protected:
         // - v2p_tracefs_event_idx: next unapplied index in v2p_tracefs_events_.
         // - current_page_table: thread's current virtual-page to physical-page
         //   mapping table as of the latest applied event in v2p_tracefs_events_.
-        // - page_marked_in_chunk: virtual pages whose current translation marker has
-        //   already been emitted in the active output archive chunk. Output traces are
+        //   A virtual page verified to have no mapping in v2p_tracefs_events_ is
+        //   cached here with a non-page-aligned sentinel (UNMAPPED_PHYS_PAGE = 1)
+        //   so repeated accesses avoid redundant lookahead scans until a later
+        //   mapping event overwrites it.
+        // - page_marked_in_chunk: virtual pages whose current translation marker
+        //   (either a physical/virtual pair or NOT_AVAILABLE) has already been
+        //   emitted in the active output archive chunk. Output traces are
         //   partitioned into fixed-instruction-count chunks for parallel seeking, so
-        //   this set is cleared at every new chunk boundary (and individual entries are
-        //   erased whenever apply_v2p_tracefs_event changes a page's mapping) so
+        //   this set is cleared at every new chunk boundary (and individual entries
+        //   are erased whenever apply_v2p_tracefs_event changes a page's mapping) so
         //   markers are emitted once per chunk and re-emitted on mapping updates.
-        // - unmapped_pages_in_buffer: virtual pages already verified to have no
-        //   mapping event before next_buffer_timestamp_us in the current raw buffer,
-        //   cleared at each new timestamp so unmapped or VDSO pages neither repeat
-        //   lookahead scans nor emit duplicate NOT_AVAILABLE markers within a buffer.
         uint64_t page_size = 0;
         uint64_t next_buffer_timestamp_us = 0;
         size_t v2p_tracefs_event_idx = 0;
         std::unordered_map<uint64_t, uint64_t> current_page_table;
         std::unordered_set<uint64_t> page_marked_in_chunk;
-        std::unordered_set<uint64_t> unmapped_pages_in_buffer;
 
         schedule_file_t::per_shard_t sched_data;
 
@@ -1173,20 +1173,20 @@ private:
     void
     peek_next_buffer_timestamp(raw2trace_thread_data_t *tdata);
 
-    // Returns the next trace timestamp following after in [after, end), or reads
-    // ahead in tdata's raw stream via peek_next_buffer_timestamp() when none is
-    // already buffered in [after, end).
+    // Returns the first trace timestamp in [start, end), or reads ahead in
+    // tdata's raw stream via peek_next_buffer_timestamp() when none is already
+    // buffered in [start, end).
     uint64_t
-    get_next_buffer_timestamp(raw2trace_thread_data_t *tdata, const trace_entry_t *after,
+    get_next_buffer_timestamp(raw2trace_thread_data_t *tdata, const trace_entry_t *start,
                               const trace_entry_t *end);
 
-    // Resolves the physical mapping for vaddr (computing the next buffer timestamp
-    // on demand via get_next_buffer_timestamp() when vaddr's page misses in
+    // Resolves the physical mapping for vaddr (searching [start, end) or reading
+    // ahead via get_next_buffer_timestamp() when vaddr's page misses in
     // tdata->current_page_table) and appends PHYSICAL_ADDRESS / VIRTUAL_ADDRESS
     // (or PHYSICAL_ADDRESS_NOT_AVAILABLE) markers to toadd when needed.
     void
     add_translation_marker_for_addr(raw2trace_thread_data_t *tdata, addr_t vaddr,
-                                    const trace_entry_t *after, const trace_entry_t *end,
+                                    const trace_entry_t *start, const trace_entry_t *end,
                                     std::vector<trace_entry_t> &toadd);
 
     // Injects virtual-to-physical translation markers from v2p_tracefs_events_

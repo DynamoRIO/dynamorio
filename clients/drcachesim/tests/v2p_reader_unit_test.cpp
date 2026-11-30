@@ -122,156 +122,180 @@ require_cond(bool cond, const std::string &msg)
     }
 }
 
+constexpr uint64_t TEST_VMEMMAP_BASE = 0xfffffdffc0000840ULL;
+constexpr uint64_t TEST_TARGET_MM = 0xffff888012340000ULL;
+constexpr uint64_t TEST_STRUCT_PAGE_SHIFT = 6;
+constexpr file_t CUSTOM_V2P_FILE_HANDLE = static_cast<file_t>(77);
+constexpr size_t CUSTOM_WRITE_CHUNK_BYTES = 16;
+
 // Replays synthetic trace_pipe lines covering 4 KB and 64 KB base-page faults, CoW
 // overwrites, duplicate-mapping suppression, non-matching mm filtering, background
 // khugepaged PMD THP collapses (anon_pmd and anon_ptes), and replaceable drmemtrace
 // file callbacks without touching disk.
-static std::vector<char> g_custom_io_bytes;
-static bool g_custom_io_closed = false;
+std::vector<char> custom_io_bytes;
+bool custom_io_closed = false;
 
-static file_t
+file_t
 custom_open_v2p_file(const char *fname, uint mode_flags)
 {
     require_cond(fname != nullptr && std::string(fname) == "virtual://v2p.bin",
                  "unexpected custom open fname");
-    require_cond((mode_flags & DR_FILE_WRITE_OVERWRITE) != 0,
+    require_cond(TESTANY(DR_FILE_WRITE_OVERWRITE, mode_flags),
                  "expected DR_FILE_WRITE_OVERWRITE");
-    g_custom_io_bytes.clear();
-    g_custom_io_closed = false;
-    return static_cast<file_t>(77);
+    custom_io_bytes.clear();
+    custom_io_closed = false;
+    return CUSTOM_V2P_FILE_HANDLE;
 }
 
-static ssize_t
+ssize_t
 custom_write_v2p_file(file_t file, const void *buf, size_t count)
 {
-    require_cond(file == static_cast<file_t>(77) && !g_custom_io_closed,
+    require_cond(file == CUSTOM_V2P_FILE_HANDLE && !custom_io_closed,
                  "unexpected file handle in custom_write_v2p_file");
     require_cond(errno == EAGAIN, "expected incoming errno to be preserved");
     // Exercise partial writes (16 bytes at a time) and verify `v2p_tracker_t` retries
     // until all fixed-stride records are written without clobbering `errno`.
-    size_t step = count > 16 ? 16 : count;
+    size_t step = count > CUSTOM_WRITE_CHUNK_BYTES ? CUSTOM_WRITE_CHUNK_BYTES : count;
     const char *p = static_cast<const char *>(buf);
-    g_custom_io_bytes.insert(g_custom_io_bytes.end(), p, p + step);
+    custom_io_bytes.insert(custom_io_bytes.end(), p, p + step);
     errno = ENOENT;
     return static_cast<ssize_t>(step);
 }
 
-static void
+void
 custom_close_v2p_file(file_t file)
 {
-    require_cond(file == static_cast<file_t>(77) && !g_custom_io_closed,
+    require_cond(file == CUSTOM_V2P_FILE_HANDLE && !custom_io_closed,
                  "unexpected file handle in custom_close_v2p_file");
-    g_custom_io_closed = true;
+    custom_io_closed = true;
+}
+
+std::string
+format_page_ptr_hex(uint64_t pfn)
+{
+    char buf[32];
+    snprintf(buf, sizeof(buf), "0x%" PRIx64,
+             TEST_VMEMMAP_BASE + (pfn << TEST_STRUCT_PAGE_SHIFT));
+    return std::string(buf);
+}
+
+void
+feed_synthetic_v2p_events(v2p_tracker_t &tracker)
+{
+    // 1. 4 KB first-touch demand fault on virtual page 0x20000 -> PFN 0x100.
+    tracker.feed_trace_line_for_testing(
+        " app-1000 [000] ....     1.000010: anon_new_1000: (0x0) page=" +
+        format_page_ptr_hex(0x100) + " mm=0xffff888012340000 vaddr=0x20123");
+    // 2. Copy-on-Write overwrite remapping virtual page 0x20000 -> PFN 0x200.
+    tracker.feed_trace_line_for_testing(
+        " app-1000 [000] ....     1.000020: anon_new_1000: (0x0) page=" +
+        format_page_ptr_hex(0x200) + " mm=0xffff888012340000 vaddr=0x20123");
+    // 3. Duplicate mapping to the same PFN 0x200 (suppressed, no event emitted).
+    tracker.feed_trace_line_for_testing(
+        " app-1000 [000] ....     1.000021: anon_new_1000: (0x0) page=" +
+        format_page_ptr_hex(0x200) + " mm=0xffff888012340000 vaddr=0x20123");
+    // 4. Event from a foreign process mm (filtered out, no event emitted).
+    tracker.feed_trace_line_for_testing(
+        " other-2000 [001] ....   1.000025: anon_new_1000: (0x0) page=" +
+        format_page_ptr_hex(0x999) + " mm=0xffff888099990000 vaddr=0x20000");
+    // 5. Background khugepaged PMD THP collapse on khugepaged PID 55 (512 pages).
+    tracker.feed_trace_line_for_testing(
+        " khugepaged-55 [002] .... 2.000030: anon_pmd_1000: (0x0) page=" +
+        format_page_ptr_hex(0x1000) + " mm=0xffff888012340000 vaddr=0x200000");
+    // 6. Batched anonymous PTE mapping covering 4 contiguous pages (nr=4).
+    tracker.feed_trace_line_for_testing(
+        " app-1000 [000] ....     2.000040: anon_ptes_1000: (0x0) page=" +
+        format_page_ptr_hex(0x300) + " mm=0xffff888012340000 vaddr=0x400000 nr=4");
+}
+
+void
+verify_synthetic_v2p_events(const std::vector<v2p_tracefs_event_t> &evs)
+{
+    require_cond(evs.size() == 5,
+                 "expected 5 v2p events, got " + std::to_string(evs.size()));
+    require_cond(
+        evs[0].timestamp_us == 1000010 && evs[0].vaddr == 0x20000 &&
+            evs[0].paddr == 0x100000 && evs[0].page_count == 1 &&
+            evs[0].type == V2P_TRACEFS_EVENT_MAP && evs[1].timestamp_us == 1000020 &&
+            evs[1].vaddr == 0x20000 && evs[1].paddr == 0x200000 &&
+            evs[1].page_count == 1 && evs[1].type == V2P_TRACEFS_EVENT_MAP &&
+            evs[2].timestamp_us == 2000030 && evs[2].vaddr == 0x200000 &&
+            evs[2].paddr == 0x1000000 && evs[2].page_count == 512 &&
+            evs[2].type == V2P_TRACEFS_EVENT_MAP && evs[3].timestamp_us == 2000040 &&
+            evs[3].vaddr == 0x400000 && evs[3].paddr == 0x300000 &&
+            evs[3].page_count == 4 && evs[3].type == V2P_TRACEFS_EVENT_MAP &&
+            evs[4].timestamp_us == 0 && evs[4].vaddr == 0 && evs[4].paddr == 0 &&
+            evs[4].page_count == 0 && evs[4].type == V2P_TRACEFS_EVENT_END,
+        "unexpected THP or anon_rmap event contents");
 }
 
 void
 unit_test_v2p_tracefs_thp(const std::string &v2p_bin_path)
 {
-    constexpr uint64_t kVmemmap = 0xfffffdffc0000840ULL;
-    constexpr uint64_t kTargetMm = 0xffff888012340000ULL;
-    auto page_ptr_hex = [&](uint64_t pfn) {
-        char buf[32];
-        snprintf(buf, sizeof(buf), "0x%llx",
-                 static_cast<unsigned long long>(kVmemmap + (pfn << 6)));
-        return std::string(buf);
-    };
-
-    auto feed_events = [&](v2p_tracker_t &tracker) {
-        // 1. 4 KB first-touch fault, CoW overwrite, duplicate suppression, and foreign
-        //    `mm`.
-        tracker.feed_trace_line_for_testing(
-            " app-1000 [000] ....     0.000010: anon_new_1000: (0x0) page=" +
-            page_ptr_hex(0x100) + " mm=0xffff888012340000 vaddr=0x20123");
-        tracker.feed_trace_line_for_testing(
-            " app-1000 [000] ....     0.000020: anon_new_1000: (0x0) page=" +
-            page_ptr_hex(0x200) + " mm=0xffff888012340000 vaddr=0x20123");
-        tracker.feed_trace_line_for_testing(
-            " app-1000 [000] ....     0.000021: anon_new_1000: (0x0) page=" +
-            page_ptr_hex(0x200) + " mm=0xffff888012340000 vaddr=0x20123");
-        tracker.feed_trace_line_for_testing(
-            " other-2000 [001] ....   0.000025: anon_new_1000: (0x0) page=" +
-            page_ptr_hex(0x999) + " mm=0xffff888099990000 vaddr=0x20000");
-
-        // 2. Background khugepaged PMD THP collapse (anon_pmd on khugepaged PID 55)
-        //    and batched anon_ptes (nr=4).
-        tracker.feed_trace_line_for_testing(
-            " khugepaged-55 [002] .... 0.000030: anon_pmd_1000: (0x0) page=" +
-            page_ptr_hex(0x1000) + " mm=0xffff888012340000 vaddr=0x200000");
-        tracker.feed_trace_line_for_testing(
-            " app-1000 [000] ....     0.000040: anon_ptes_1000: (0x0) page=" +
-            page_ptr_hex(0x300) + " mm=0xffff888012340000 vaddr=0x400000 nr=4");
-    };
-
-    auto verify_events = [&](const std::vector<v2p_tracefs_event_t> &evs) {
-        require_cond(evs.size() == 5,
-                     "expected 5 v2p events, got " + std::to_string(evs.size()));
-        require_cond(evs[0].vaddr == 0x20000 && evs[0].paddr == 0x100000 &&
-                         evs[1].vaddr == 0x20000 && evs[1].paddr == 0x200000 &&
-                         evs[2].vaddr == 0x200000 && evs[2].paddr == 0x1000000 &&
-                         evs[2].page_count == 512 && evs[3].vaddr == 0x400000 &&
-                         evs[3].paddr == 0x300000 && evs[3].page_count == 4 &&
-                         evs[4].type == V2P_TRACEFS_EVENT_END,
-                     "unexpected THP or anon_rmap event contents");
-    };
-
     // Case A: Default local file output.
     v2p_tracker_t tracker;
-    require_cond(
-        tracker.init_for_testing(/*pid=*/1000, v2p_bin_path, kVmemmap, kTargetMm),
-        "init_for_testing failed");
-    feed_events(tracker);
+    require_cond(tracker.init_for_testing(/*pid=*/1000, v2p_bin_path, TEST_VMEMMAP_BASE,
+                                          TEST_TARGET_MM),
+                 "init_for_testing failed");
+    feed_synthetic_v2p_events(tracker);
     tracker.finish_for_testing();
 
     std::ifstream in(v2p_bin_path, std::ios::binary);
     std::vector<v2p_tracefs_event_t> evs;
-    for (v2p_tracefs_event_t r = {}; in.read(reinterpret_cast<char *>(&r), sizeof(r));)
+    for (v2p_tracefs_event_t r = { }; in.read(reinterpret_cast<char *>(&r), sizeof(r));)
         evs.push_back(r);
     in.close();
     std::remove(v2p_bin_path.c_str());
-    verify_events(evs);
+    verify_synthetic_v2p_events(evs);
 
     // Case B: Replaceable file callbacks redirecting output into memory without touching
     // local disk (preserving `errno` across partial writes).
-    require_cond(tracker.init_for_testing(/*pid=*/1000, "virtual://v2p.bin", kVmemmap,
-                                          kTargetMm, custom_open_v2p_file,
-                                          custom_write_v2p_file, custom_close_v2p_file),
+    require_cond(tracker.init_for_testing(
+                     /*pid=*/1000, "virtual://v2p.bin", TEST_VMEMMAP_BASE, TEST_TARGET_MM,
+                     custom_open_v2p_file, custom_write_v2p_file, custom_close_v2p_file),
                  "init_for_testing with custom file ops failed");
     errno = EAGAIN;
-    feed_events(tracker);
+    feed_synthetic_v2p_events(tracker);
     tracker.finish_for_testing();
-    require_cond(errno == EAGAIN && g_custom_io_closed &&
-                     g_custom_io_bytes.size() == 5 * sizeof(v2p_tracefs_event_t),
+    require_cond(errno == EAGAIN && custom_io_closed &&
+                     custom_io_bytes.size() == 5 * sizeof(v2p_tracefs_event_t),
                  "custom file ops failed to preserve errno or event count");
     std::vector<v2p_tracefs_event_t> custom_evs(5);
-    std::memcpy(custom_evs.data(), g_custom_io_bytes.data(), g_custom_io_bytes.size());
-    verify_events(custom_evs);
+    std::memcpy(custom_evs.data(), custom_io_bytes.data(), custom_io_bytes.size());
+    verify_synthetic_v2p_events(custom_evs);
 
     // Case C: 64 KB base page size (ARM64 server configuration, where 1 PMD THP spans
     // `65536 / 8 = 8192` pages = 512 MB).
-    g_custom_io_bytes.clear();
-    require_cond(tracker.init_for_testing(/*pid=*/1000, "virtual://v2p.bin", kVmemmap,
-                                          kTargetMm, custom_open_v2p_file,
-                                          custom_write_v2p_file, custom_close_v2p_file,
-                                          /*page_size=*/65536),
+    constexpr uint64_t PAGE_SIZE_64K = 65536;
+    custom_io_bytes.clear();
+    require_cond(tracker.init_for_testing(/*pid=*/1000, "virtual://v2p.bin",
+                                          TEST_VMEMMAP_BASE, TEST_TARGET_MM,
+                                          custom_open_v2p_file, custom_write_v2p_file,
+                                          custom_close_v2p_file, PAGE_SIZE_64K),
                  "init_for_testing with 64 KB page size failed");
     errno = EAGAIN;
     tracker.feed_trace_line_for_testing(
-        " app-1000 [000] ....     0.000010: anon_new_1000: (0x0) page=" +
-        page_ptr_hex(0x10) + " mm=0xffff888012340000 vaddr=0x20123");
+        " app-1000 [000] ....     1.000010: anon_new_1000: (0x0) page=" +
+        format_page_ptr_hex(0x10) + " mm=0xffff888012340000 vaddr=0x20123");
     tracker.feed_trace_line_for_testing(
-        " khugepaged-55 [002] .... 0.000030: anon_pmd_1000: (0x0) page=" +
-        page_ptr_hex(0x2000) + " mm=0xffff888012340000 vaddr=0x20000000");
+        " khugepaged-55 [002] .... 2.000030: anon_pmd_1000: (0x0) page=" +
+        format_page_ptr_hex(0x2000) + " mm=0xffff888012340000 vaddr=0x20001234");
     tracker.finish_for_testing();
-    require_cond(errno == EAGAIN && g_custom_io_closed &&
-                     g_custom_io_bytes.size() == 3 * sizeof(v2p_tracefs_event_t),
+    require_cond(errno == EAGAIN && custom_io_closed &&
+                     custom_io_bytes.size() == 3 * sizeof(v2p_tracefs_event_t),
                  "64 KB page-size test produced unexpected event count");
     std::vector<v2p_tracefs_event_t> evs_64k(3);
-    std::memcpy(evs_64k.data(), g_custom_io_bytes.data(), g_custom_io_bytes.size());
-    require_cond(evs_64k[0].vaddr == 0x20000 && evs_64k[0].paddr == 0x100000 &&
-                     evs_64k[0].page_count == 1 && evs_64k[1].vaddr == 0x20000000 &&
-                     evs_64k[1].paddr == 0x20000000 && evs_64k[1].page_count == 8192 &&
-                     evs_64k[2].type == V2P_TRACEFS_EVENT_END,
-                 "unexpected 64 KB THP or anon_rmap event contents");
+    std::memcpy(evs_64k.data(), custom_io_bytes.data(), custom_io_bytes.size());
+    require_cond(
+        evs_64k[0].timestamp_us == 1000010 && evs_64k[0].vaddr == 0x20000 &&
+            evs_64k[0].paddr == 0x100000 && evs_64k[0].page_count == 1 &&
+            evs_64k[0].type == V2P_TRACEFS_EVENT_MAP &&
+            evs_64k[1].timestamp_us == 2000030 && evs_64k[1].vaddr == 0x20000000 &&
+            evs_64k[1].paddr == 0x20000000 && evs_64k[1].page_count == 8192 &&
+            evs_64k[1].type == V2P_TRACEFS_EVENT_MAP && evs_64k[2].timestamp_us == 0 &&
+            evs_64k[2].vaddr == 0 && evs_64k[2].paddr == 0 &&
+            evs_64k[2].page_count == 0 && evs_64k[2].type == V2P_TRACEFS_EVENT_END,
+        "unexpected 64 KB THP or anon_rmap event contents");
 }
 
 } // namespace
@@ -299,11 +323,10 @@ unit_test_v2p_reader(const std::string &testdir)
     check_v2p_info(v2p_info);
 
 #ifdef HAS_V2P_TRACEFS
-    const char *tmp = std::getenv("TEST_TMPDIR");
-    std::string out = (tmp != nullptr && tmp[0] != '\0')
-        ? (std::string(tmp) + "/v2p_thp_unit.bin")
-        : "v2p_thp_unit.bin";
-    unit_test_v2p_tracefs_thp(out);
+    // Initialize standalone DR for v2p_tracker_t's DR hashtable.
+    dr_standalone_init();
+    unit_test_v2p_tracefs_thp("v2p_thp_unit.bin");
+    dr_standalone_exit();
 #endif /* HAS_V2P_TRACEFS */
 }
 

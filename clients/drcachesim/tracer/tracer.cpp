@@ -126,6 +126,12 @@ static file_t funclist_file = INVALID_FILE;
 static file_t encoding_file = INVALID_FILE;
 #ifdef HAS_V2P_TRACEFS
 static v2p_tracker_t v2p_tracker;
+
+static file_t
+open_v2p_file(const char *fname, uint mode_flags)
+{
+    return file_ops_func.open_process_file(fname, mode_flags);
+}
 #endif
 
 /* The redzone is allocated right after the trace buffer.
@@ -2749,12 +2755,9 @@ init_offline_dir(void)
         dr_snprintf(v2p_path, BUFFER_SIZE_ELEMENTS(v2p_path), "%s%s%s", logsubdir, DIRSEP,
                     DRMEMTRACE_V2P_LOG_FILENAME);
         NULL_TERMINATE_BUFFER(v2p_path);
-        if (!v2p_tracker.start(
-                dr_get_process_id(), v2p_path, op_v2p_buffer_size_kb.get_value(),
-                [](const char *fname, uint mode_flags) {
-                    return file_ops_func.open_process_file(fname, mode_flags);
-                },
-                file_ops_func.write_file, file_ops_func.close_file)) {
+        if (!v2p_tracker.start(dr_get_process_id(), v2p_path,
+                               op_v2p_buffer_size_kb.get_value(), open_v2p_file,
+                               file_ops_func.write_file, file_ops_func.close_file)) {
             FATAL("Failed to start tracefs v2p tracker at %s: check privileges and "
                   "kernel version (at least Linux version 5.4 required).\n",
                   v2p_path);
