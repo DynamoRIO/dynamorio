@@ -104,6 +104,10 @@ dynamo_start(priv_mcontext_t *mc)
     }
 
 #ifdef LINUX_KERNEL
+    /* In kernel mode DR "threads" correspond to CPUs rather than OS threads, so each
+     * CPU enters DR independently instead of one thread taking over others via
+     * dynamorio_take_over_threads().
+     */
     dynamo_thread_under_dynamo(dcontext);
 #else
     /* Signal other threads for take over.
