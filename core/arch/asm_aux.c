@@ -107,6 +107,8 @@ dynamo_start(priv_mcontext_t *mc)
     /* In kernel mode DR "threads" correspond to CPUs rather than OS threads, so each
      * CPU enters DR independently instead of one thread taking over others via
      * dynamorio_take_over_threads().
+     * TODO i#8021: Update dynamo_started and detacher_tid, which
+     * dynamorio_take_over_threads() would have done.
      */
     dynamo_thread_under_dynamo(dcontext);
 #else
