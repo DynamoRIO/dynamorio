@@ -759,23 +759,6 @@ walk_code_range(unsigned long start, unsigned long end,
     region_callback_coalescer_flush(&coalescer);
 }
 
-/* Walks [start, end) without coalescing across [split_start, split_end). */
-static void
-walk_code_range_split(unsigned long start, unsigned long end, unsigned long split_start,
-                      unsigned long split_end, kernel_memory_region_callback_t callback,
-                      void *arg)
-{
-    if (split_start < end && split_end > start) {
-        unsigned long mid_start = max(start, split_start);
-        unsigned long mid_end = min(end, split_end);
-        walk_code_range(start, mid_start, callback, arg);
-        walk_code_range(mid_start, mid_end, callback, arg);
-        walk_code_range(mid_end, end, callback, arg);
-    } else {
-        walk_code_range(start, end, callback, arg);
-    }
-}
-
 void
 kernel_walk_code_regions(kernel_memory_region_callback_t callback, void *arg)
 {
@@ -802,9 +785,20 @@ kernel_walk_code_regions(kernel_memory_region_callback_t callback, void *arg)
     const unsigned long text_start = (unsigned long)THIS_MODULE->mem[MOD_TEXT].base;
     const unsigned long text_end = text_start + THIS_MODULE->mem[MOD_TEXT].size;
     KERNEL_ASSERT(PAGE_ALIGNED(text_start) && PAGE_ALIGNED(text_end));
+    KERNEL_ASSERT(start <= text_start && text_start < text_end && text_end <= end);
 
-    walk_code_range_split(start, heap_start, text_start, text_end, callback, arg);
-    walk_code_range_split(heap_end, end, text_start, text_end, callback, arg);
+    if (text_end <= heap_start) {
+        walk_code_range(start, text_start, callback, arg);
+        walk_code_range(text_start, text_end, callback, arg);
+        walk_code_range(text_end, heap_start, callback, arg);
+        walk_code_range(heap_end, end, callback, arg);
+    } else {
+        KERNEL_ASSERT(heap_end <= text_start);
+        walk_code_range(start, heap_start, callback, arg);
+        walk_code_range(heap_end, text_start, callback, arg);
+        walk_code_range(text_start, text_end, callback, arg);
+        walk_code_range(text_end, end, callback, arg);
+    }
 }
 
 bool
