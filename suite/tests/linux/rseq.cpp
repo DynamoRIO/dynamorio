@@ -714,7 +714,7 @@ test_rseq_native_fault(void)
 static std::atomic<int> set_affinity_requested;
 
 static void
-change_affinity(pthread_t test_thread)
+force_thread_migration(pthread_t test_thread)
 {
     /* Force a migration by setting the affinity mask to two different singleton
      * CPUs.
@@ -754,7 +754,7 @@ test_rseq_native_abort(void)
     volatile struct rseq *reg_rseq = get_my_rseq();
 #ifdef DEBUG /* See above: special code in core/ is DEBUG-only> */
     set_affinity_requested.store(0, std::memory_order_release);
-    std::thread change_affinity_thread(change_affinity, pthread_self());
+    std::thread force_migration_thread(force_thread_migration, pthread_self());
     in_rseq_migration_test = true;
     int restarts = 0;
 #    ifdef X86
@@ -875,7 +875,7 @@ test_rseq_native_abort(void)
     in_rseq_migration_test = false;
     /* This is expected to fail on a native run where restarts will be 0. */
     assert(restarts > 0);
-    change_affinity_thread.join();
+    force_migration_thread.join();
 #endif /* DEBUG */
 }
 
