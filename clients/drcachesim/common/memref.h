@@ -1,5 +1,5 @@
 /* **********************************************************
- * Copyright (c) 2015-2025 Google, Inc.  All rights reserved.
+ * Copyright (c) 2015-2026 Google, Inc.  All rights reserved.
  * **********************************************************/
 
 /*
@@ -122,7 +122,7 @@ tid_from_memref_tid(memref_tid_t tid)
  * The physical location of one virtual-to-physical translation touched by a data
  * access or instruction fetch.
  */
-struct _memref_phys_t {
+typedef struct _memref_phys_t {
     /**
      * The physical address of the first byte touched in this translation, or
      * #MEMREF_PHYS_ADDR_UNKNOWN if the trace has no translation for it.
@@ -132,13 +132,13 @@ struct _memref_phys_t {
      * The size of the aligned region covered by this translation.
      */
     uint64_t translation_size;
-};
+} memref_phys_t;
 
 /** The value of _memref_phys_t.addr when a translation is not available. */
 static constexpr addr_t MEMREF_PHYS_ADDR_UNKNOWN = ~static_cast<addr_t>(0);
 
 /** A trace entry representing a data load, store, or prefetch. */
-struct _memref_data_t {
+typedef struct _memref_data_t {
     trace_type_t type; /**< #TRACE_TYPE_READ, #TRACE_TYPE_WRITE, or type_is_prefetch(). */
     memref_pid_t pid;  /**< Process id. */
     memref_tid_t tid;  /**< Thread id. */
@@ -149,7 +149,7 @@ struct _memref_data_t {
      * The first translation touched by the memory access.
      * Its addr is the physical address of addr.
      */
-    struct _memref_phys_t phys0;
+    memref_phys_t phys0;
     /**
      * The number of translations the memory access spans, or 0 if the trace has no
      * virtual-to-physical information. Translations are counted at the granularity
@@ -162,11 +162,11 @@ struct _memref_data_t {
      * produced this record and only valid until it produces the next record, even in
      * copies of this record.
      */
-    const struct _memref_phys_t *phys_rest;
-};
+    const memref_phys_t *phys_rest;
+} memref_data_t;
 
 /** A trace entry representing an instruction fetch. */
-struct _memref_instr_t {
+typedef struct _memref_instr_t {
     trace_type_t type; /**< Matches type_is_instr() or #TRACE_TYPE_INSTR_NO_FETCH. */
     memref_pid_t pid;  /**< Process id. */
     memref_tid_t tid;  /**< Thread id. */
@@ -197,7 +197,7 @@ struct _memref_instr_t {
      * The first translation touched by the instruction; its addr is the physical
      * address of addr.
      */
-    struct _memref_phys_t phys0;
+    memref_phys_t phys0;
     /** The number of translations the instruction spans, or 0 if not translated. */
     uint32_t num_translations;
     /**
@@ -206,25 +206,25 @@ struct _memref_instr_t {
      * produced this record and only valid until it produces the next record, even in
      * copies of this record.
      */
-    const struct _memref_phys_t *phys_rest;
-};
+    const memref_phys_t *phys_rest;
+} memref_instr_t;
 
 /** A trace entry representing a software-requested explicit cache flush. */
-struct _memref_flush_t {
+typedef struct _memref_flush_t {
     trace_type_t type; /**< #TRACE_TYPE_INSTR_FLUSH or #TRACE_TYPE_DATA_FLUSH. */
     memref_pid_t pid;  /**< Process id. */
     memref_tid_t tid;  /**< Thread id. */
     addr_t addr;       /**< The start address of the region being flushed. */
     size_t size;       /**< The size of the region being flushed. */
     addr_t pc;         /**< Program counter of the instruction requesting the flush. */
-};
+} memref_flush_t;
 
 /** A trace entry representing a thread exit. */
-struct _memref_thread_exit_t {
+typedef struct _memref_thread_exit_t {
     trace_type_t type; /**< #TRACE_TYPE_THREAD_EXIT. */
     memref_pid_t pid;  /**< Process id. */
     memref_tid_t tid;  /**< Thread id. */
-};
+} memref_thread_exit_t;
 
 /**
  * A trace entry containing metadata identifying some event that occurred at this
@@ -234,13 +234,13 @@ struct _memref_thread_exit_t {
  * exception dispatcher on Windows, or a system call that changes the context such as
  * a signal return.
  */
-struct _memref_marker_t {
+typedef struct _memref_marker_t {
     trace_type_t type;               /**< #TRACE_TYPE_MARKER. */
     memref_pid_t pid;                /**< Process id. */
     memref_tid_t tid;                /**< Thread id. */
     trace_marker_type_t marker_type; /**< Identifies the type of marker. */
     uintptr_t marker_value; /**< A value whose meaning depends on the marker type. */
-};
+} memref_marker_t;
 
 /**
  * To enable #memref_t to be default initialized reliably, a byte array is defined
@@ -282,11 +282,11 @@ typedef union _memref_t {
     // to avoid incomplete initialization due to padding or alignment constraints within a
     // struct.  This array is not intended to be used for memref_t access.
     uint8_t _raw_bytes[MEMREF_T_SIZE_BYTES]; /**< Do not use: for init only. */
-    struct _memref_data_t data;              /**< A data load or store. */
-    struct _memref_instr_t instr;            /**< An instruction fetch. */
-    struct _memref_flush_t flush;            /**< A software-initiated cache flush. */
-    struct _memref_thread_exit_t exit;       /**< A thread exit. */
-    struct _memref_marker_t marker;          /**< A marker holding metadata. */
+    memref_data_t data;                      /**< A data load or store. */
+    memref_instr_t instr;                    /**< An instruction fetch. */
+    memref_flush_t flush;                    /**< A software-initiated cache flush. */
+    memref_thread_exit_t exit;               /**< A thread exit. */
+    memref_marker_t marker;                  /**< A marker holding metadata. */
 } memref_t;
 
 static inline bool
@@ -323,7 +323,7 @@ memref_num_translations(const memref_t &memref)
  * Returns the i-th translation touched by a data access or instruction fetch, where
  * i < memref_num_translations(memref).
  */
-static inline const _memref_phys_t &
+static inline const memref_phys_t &
 memref_phys(const memref_t &memref, uint32_t i)
 {
     assert(i < memref_num_translations(memref));
