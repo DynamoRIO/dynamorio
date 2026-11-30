@@ -80,8 +80,8 @@ insert_load_dr_tls_base(dcontext_t *dcontext, instrlist_t *ilist, instr_t *where
 
 /* Having only one thread register (TPIDRURO for ARM, TPIDR_EL0 for AARCH64) shared
  * between app and DR, we steal a register for DR's TLS base in the code cache,
- * and store DR's TLS base into a private lib's TLS slot (or dcontext->local_state
- * in kernel mode) for accessing in C code.
+ * and store DR's TLS base into a private lib's TLS slot for accessing in C code
+ * (in kernel mode, C code reads it from per-CPU storage instead).
  * On entering the code cache (fcache_enter):
  * - grab gen routine's parameter dcontext and put it into REG_DCXT
  * - load DR's TLS base into dr_reg_stolen
