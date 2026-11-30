@@ -53,18 +53,15 @@ insert_load_dr_tls_base(dcontext_t *dcontext, instrlist_t *ilist, instr_t *where
     PRE(ilist, where,
         XINST_CREATE_load(dcontext, opnd_create_reg(dr_reg_stolen),
                           OPND_DC_FIELD(false, dcontext, OPSZ_PTR, LOCAL_STATE_OFFSET)));
-#elif defined(AARCH64)
+#else
+#    ifdef AARCH64
     /* Load TLS base from user-mode thread pointer/ID register:
      * mrs reg_base, tpidr_el0
      */
     PRE(ilist, where,
         INSTR_CREATE_mrs(dcontext, opnd_create_reg(reg_base),
                          opnd_create_reg(LIB_SEG_TLS)));
-    /* ldr dr_reg_stolen, [reg_base, DR_TLS_BASE_OFFSET] */
-    PRE(ilist, where,
-        XINST_CREATE_load(dcontext, opnd_create_reg(dr_reg_stolen),
-                          OPND_CREATE_MEMPTR(reg_base, DR_TLS_BASE_OFFSET)));
-#else // ARM
+#    else // ARM
     /* load TLS base from user-read-only-thread-ID register
      * mrc p15, 0, reg_base, c13, c0, 3
      */
@@ -73,6 +70,7 @@ insert_load_dr_tls_base(dcontext_t *dcontext, instrlist_t *ilist, instr_t *where
                          OPND_CREATE_INT(USR_TLS_COPROC_15), OPND_CREATE_INT(0),
                          opnd_create_reg(DR_REG_CR13), opnd_create_reg(DR_REG_CR0),
                          OPND_CREATE_INT(USR_TLS_REG_OPCODE)));
+#    endif
     /* ldr dr_reg_stolen, [reg_base, DR_TLS_BASE_OFFSET] */
     PRE(ilist, where,
         XINST_CREATE_load(dcontext, opnd_create_reg(dr_reg_stolen),
