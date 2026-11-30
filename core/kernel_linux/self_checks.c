@@ -237,6 +237,12 @@ check_run_under_dr(void)
     }
 
     CHECK(!dr_app_running_under_dynamorio());
+    /* XXX i#8317: Mask IRQs while running under DR until DR installs its own
+     * interrupt/exception handlers (IDT / VBAR_EL1) and masks IRQs on dstack.
+     * Otherwise an IRQ arriving while DR is on dstack enters Linux's native
+     * vector table; on AArch64 with CONFIG_VMAP_STACK, kernel_ventry tests bit
+     * THREAD_SHIFT of sp and panics in __bad_stack.
+     */
     unsigned long flags = kernel_irq_save();
     dr_app_start();
     bool under_dr = dr_app_running_under_dynamorio();
