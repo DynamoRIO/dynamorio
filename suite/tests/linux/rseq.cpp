@@ -711,7 +711,8 @@ test_rseq_native_fault(void)
 }
 
 #ifdef DEBUG
-static std::atomic<int> set_affinity_requested;
+static std::atomic<bool> thread_migration_requested;
+static std::atomic<bool> thread_migration_complete;
 
 static void
 force_thread_migration(pthread_t test_thread)
@@ -719,7 +720,7 @@ force_thread_migration(pthread_t test_thread)
     /* Force a migration by setting the affinity mask to two different singleton
      * CPUs.
      */
-    while (set_affinity_requested.load(std::memory_order_acquire) != 1) {
+    while (!thread_migration_requested.load(std::memory_order_acquire)) {
         std::this_thread::yield();
     }
 
@@ -735,6 +736,8 @@ force_thread_migration(pthread_t test_thread)
 
     res = pthread_setaffinity_np(test_thread, sizeof(mask), &mask);
     assert(res == 0);
+
+    thread_migration_complete.store(true, std::memory_order_release);
 }
 #endif
 
@@ -753,7 +756,8 @@ test_rseq_native_abort(void)
 {
     volatile struct rseq *reg_rseq = get_my_rseq();
 #ifdef DEBUG /* See above: special code in core/ is DEBUG-only> */
-    set_affinity_requested.store(0, std::memory_order_release);
+    thread_migration_requested.store(false, std::memory_order_relaxed);
+    thread_migration_complete.store(false, std::memory_order_relaxed);
     std::thread force_migration_thread(force_thread_migration, pthread_self());
     in_rseq_migration_test = true;
     int restarts = 0;
@@ -782,10 +786,11 @@ test_rseq_native_abort(void)
         "cmp $2, %%rax\n\t"
         "jne 11f\n\t"
         /* Request the other thread to change our affinity mask. */
-        "movl $1, %[set_affinity_requested]\n\t"
+        "movb $1, %[thread_migration_requested]\n\t"
         "3:\n\t"
         "pause\n\t"
-        "jmp 3b\n\t"
+        "cmpb $0, %[thread_migration_complete]\n\t"
+        "je 3b\n\t"
 
         "11:\n\t"
         "nop\n\t"
@@ -809,7 +814,8 @@ test_rseq_native_abort(void)
         /* clang-format on */
 
         : [rseq_cs] "=m"(reg_rseq->rseq_cs), [restarts] "=m"(restarts)
-        : [set_affinity_requested] "m"(set_affinity_requested)
+        : [thread_migration_requested] "m"(thread_migration_requested),
+          [thread_migration_complete] "m"(thread_migration_complete)
         : "rax", "rcx", "xmm0", "xmm1", "memory");
 #    elif defined(AARCH64)
     __asm__ __volatile__(
@@ -838,10 +844,11 @@ test_rseq_native_abort(void)
         "b.ne 11f\n\t"
         /* Request the other thread to change our affinity mask. */
         "mov w0, #1\n\t"
-        "stlr w0, %[set_affinity_requested]\n\t"
+        "stlrb w0, %[thread_migration_requested]\n\t"
         "3:\n\t"
         "yield\n\t"
-        "b 3b\n\t"
+        "ldarb w0, %[thread_migration_complete]\n\t"
+        "cbz w0, 3b\n\t"
 
         "11:\n\t"
         "nop\n\t"
@@ -867,7 +874,8 @@ test_rseq_native_abort(void)
         /* clang-format on */
 
         : [rseq_cs] "=m"(reg_rseq->rseq_cs), [restarts] "=m"(restarts)
-        : [set_affinity_requested] "m"(set_affinity_requested)
+        : [thread_migration_requested] "Q"(thread_migration_requested),
+          [thread_migration_complete] "Q"(thread_migration_complete)
         : "x0", "x1", "x2", "q0", "q1", "memory");
 #    else
 #        error Unsupported arch
@@ -875,6 +883,12 @@ test_rseq_native_abort(void)
     in_rseq_migration_test = false;
     /* This is expected to fail on a native run where restarts will be 0. */
     assert(restarts > 0);
+
+    /* Make sure the other thread isn't stuck waiting for thread_migration_requested if a
+     * spontaneous abort happened before this thread got to the request.
+     */
+    thread_migration_requested.store(true, std::memory_order_release);
+
     force_migration_thread.join();
 #endif /* DEBUG */
 }
