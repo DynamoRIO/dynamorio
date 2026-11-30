@@ -2184,14 +2184,14 @@ restore_tls_base_to_stolen_reg(dcontext_t *dcontext, instrlist_t *ilist, instr_t
 
 /* Returns true if instr is an instruction mangle_stolen_reg() can optimize into a load or
  * store. If this function returns true *src_out and *dst_out will be set to the src and
- * dst register operands.
+ * dst registers.
  * On AArch32 only mov register -> register can be optimized but on AArch64 we can also
  * optimize mov stolen_reg, #0 because we can turn that into a str with wzr/xzr as the
  * src.
  */
 static bool
-is_optimizable_stolen_reg_mov(instr_t *instr, DR_PARAM_OUT opnd_t *src_out,
-                              DR_PARAM_OUT opnd_t *dst_out)
+is_optimizable_stolen_reg_mov(instr_t *instr, DR_PARAM_OUT reg_id_t *src_out,
+                              DR_PARAM_OUT reg_id_t *dst_out)
 {
     ASSERT(src_out != NULL);
     ASSERT(dst_out != NULL);
@@ -2218,15 +2218,15 @@ is_optimizable_stolen_reg_mov(instr_t *instr, DR_PARAM_OUT opnd_t *src_out,
             instr_num_srcs(instr) < 4 || opnd_get_immed_int(instr_get_src(instr, 3)) == 0;
 
         if (opnd_is_reg(src1) && src0_is_zero && src1_is_unshifted) {
-            *src_out = src1;
-            *dst_out = dst;
+            *src_out = opnd_get_reg(src1);
+            *dst_out = opnd_get_reg(dst);
             return true;
         }
 #endif
 
         if (opnd_is_reg(src0) IF_AARCH64(&&src1_is_zero)) {
-            *src_out = src0;
-            *dst_out = dst;
+            *src_out = opnd_get_reg(src0);
+            *dst_out = opnd_get_reg(dst);
             return true;
         }
 #ifdef AARCH64
@@ -2238,9 +2238,8 @@ is_optimizable_stolen_reg_mov(instr_t *instr, DR_PARAM_OUT opnd_t *src_out,
             opnd_t dst = instr_get_dst(instr, 0);
             ASSERT(opnd_is_reg(dst));
 
-            *src_out =
-                opnd_create_reg(reg_resize_to_opsz(DR_REG_XZR, opnd_get_size(dst)));
-            *dst_out = dst;
+            *src_out = reg_resize_to_opsz(DR_REG_XZR, opnd_get_size(dst));
+            *dst_out = opnd_get_reg(dst);
             return true;
         }
     }
@@ -2282,15 +2281,15 @@ mangle_stolen_reg(dcontext_t *dcontext, instrlist_t *ilist, instr_t *instr,
      * - "orr  stolen_reg32, wzr -> stolen_reg"  ==> "str  wzr -> [stolen_reg_slot + 4]"
      * - "movz #0 -> stolen_reg"        ==>  "str xzr -> [stolen_reg_slot]"
      */
-    opnd_t src;
-    opnd_t dst;
-    if (is_optimizable_stolen_reg_mov(instr, &src, &dst)) {
+    reg_id_t src_reg;
+    reg_id_t dst_reg;
+    if (is_optimizable_stolen_reg_mov(instr, &src_reg, &dst_reg)) {
         opnd_t opnd;
         ASSERT(instr_num_srcs(instr) IF_AARCH64_ELSE(>, ==) 1 &&
                instr_num_dsts(instr) == 1);
         ASSERT(opnd_is_reg(instr_get_dst(instr, 0)));
         /* mov stolen_reg -> stolen_reg */
-        if (opnd_same(src, dst) IF_AARCH64(&&opnd_is_reg_pointer_sized(src))) {
+        if (src_reg == dst_reg IF_AARCH64(&&reg_get_size(src_reg) == OPSZ_8)) {
             return;
         }
         /* This optimization changes the original instr, so it is only applied
@@ -2299,7 +2298,7 @@ mangle_stolen_reg(dcontext_t *dcontext, instrlist_t *ilist, instr_t *instr,
         if (!instr_to_be_removed) {
             opnd = opnd_create_tls_slot(os_tls_offset(TLS_REG_STOLEN_SLOT));
 #ifdef AARCH64
-            if (opnd_same(src, dst) && reg_get_size(opnd_get_reg(src)) == OPSZ_4) {
+            if (src_reg == dst_reg && reg_get_size(src_reg) == OPSZ_4) {
                 /* mov stolen_reg32 -> stolen_reg32
                  *
                  * 32-bit mov zeroes the upper 32-bits.
@@ -2314,12 +2313,11 @@ mangle_stolen_reg(dcontext_t *dcontext, instrlist_t *ilist, instr_t *instr,
                 return;
             } else
 #endif
-                if (opnd_get_reg(src) ==
-                    dr_reg_stolen IF_AARCH64(
-                        || opnd_get_reg(src) == reg_64_to_32(dr_reg_stolen))) {
+                if (src_reg ==
+                    dr_reg_stolen IF_AARCH64(|| src_reg == reg_64_to_32(dr_reg_stolen))) {
                 /* mov stolen_reg -> rx, convert to a ldr */
 #ifdef AARCH64
-                opnd_set_size(&opnd, opnd_get_size(src));
+                opnd_set_size(&opnd, reg_get_size(src_reg));
                 instr_remove_srcs(dcontext, instr, 1, instr_num_srcs(instr));
 #endif
 
@@ -2328,11 +2326,11 @@ mangle_stolen_reg(dcontext_t *dcontext, instrlist_t *ilist, instr_t *instr,
                 return;
             }
 #ifdef AARCH64
-            else if (opnd_get_reg(dst) == reg_64_to_32(dr_reg_stolen)) {
+            else if (dst_reg == reg_64_to_32(dr_reg_stolen)) {
                 /* The destination is a 32-bit register so we need to zero the upper
                  * 32-bits of the stolen_reg_slot.
                  */
-                if (opnd_get_reg(src) == DR_REG_WZR) {
+                if (src_reg == DR_REG_WZR) {
                     /* The whole register is being zeroed so we can just turn this into a
                      * 64-bit str.
                      * str xzr -> [stolen_reg_slot]
@@ -2350,7 +2348,7 @@ mangle_stolen_reg(dcontext_t *dcontext, instrlist_t *ilist, instr_t *instr,
                         instr_remove_srcs(dcontext, instr, 2, instr_num_srcs(instr));
                     }
                     instr_set_opcode(instr, OP_stp);
-                    instr_set_src(instr, 0, src);
+                    instr_set_src(instr, 0, opnd_create_reg(src_reg));
                     instr_set_src(instr, 1, opnd_create_reg(DR_REG_WZR));
                     instr_set_dst(instr, 0, opnd);
                 }
@@ -2358,13 +2356,13 @@ mangle_stolen_reg(dcontext_t *dcontext, instrlist_t *ilist, instr_t *instr,
             }
 #endif
             else {
-                ASSERT(opnd_get_reg(dst) == dr_reg_stolen);
+                ASSERT(dst_reg == dr_reg_stolen);
                 /* mov rx -> stolen_reg, convert to a str */
 #ifdef AARCH64
                 instr_remove_srcs(dcontext, instr, 1, instr_num_srcs(instr));
 #endif
                 instr_set_opcode(instr, OP_str);
-                instr_set_src(instr, 0, src);
+                instr_set_src(instr, 0, opnd_create_reg(src_reg));
                 instr_set_dst(instr, 0, opnd);
                 return;
             }
