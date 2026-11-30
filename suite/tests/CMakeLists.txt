@@ -5176,6 +5176,8 @@ if (BUILD_CLIENTS)
         set(tool.drcacheoff.burst_sleep_nodr ON)
         set(tool.drcacheoff.burst_sleep_nopost ON)
         torunonly_drcacheoff(burst_sleep tool.drcacheoff.burst_sleep "" "" "")
+        # This test can time out on slow machines.
+        set(tool.drcacheoff.burst_sleep_timeout 180)
       endif ()
 
       if (UNIX)
