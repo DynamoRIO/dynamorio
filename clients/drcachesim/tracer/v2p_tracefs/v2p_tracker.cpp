@@ -239,14 +239,14 @@ v2p_tracker_t::start(pid_t pid, const std::string &output_path, uint32_t buffer_
     pmd_pages_ = page_size_ / sizeof(uint64_t);
     pmd_size_ = pmd_pages_ * page_size_;
     int kmaj = 0, kmin = 0;
-    struct utsname uts = { };
+    struct utsname uts = {};
     if (uname(&uts) != 0 || sscanf(uts.release, "%d.%d", &kmaj, &kmin) != 2 ||
         (kmaj < 5 || (kmaj == 5 && kmin < 4))) {
         return false;
     }
 
     // Locate the mounted tracefs root directory (`instances` support required).
-    struct stat st = { };
+    struct stat st = {};
     if (stat("/sys/kernel/tracing/instances", &st) == 0)
         tracefs_root_ = "/sys/kernel/tracing";
     else if (stat("/sys/kernel/debug/tracing/instances", &st) == 0)
@@ -290,7 +290,7 @@ v2p_tracker_t::start(pid_t pid, const std::string &output_path, uint32_t buffer_
     }
 
     // Measure the offset from tracefs timestamps to DR's UTC/FILETIME microsecond clock.
-    struct timespec clk_ts = { }, real_ts = { };
+    struct timespec clk_ts = {}, real_ts = {};
     if (clock_gettime(use_tai ? CLOCK_TAI : CLOCK_MONOTONIC, &clk_ts) != 0 ||
         clock_gettime(CLOCK_REALTIME, &real_ts) != 0) {
         return tracefs_setup_failed();

@@ -242,7 +242,7 @@ unit_test_v2p_tracefs_thp(const std::string &v2p_bin_path)
 
     std::ifstream in(v2p_bin_path, std::ios::binary);
     std::vector<v2p_tracefs_event_t> evs;
-    for (v2p_tracefs_event_t r = { }; in.read(reinterpret_cast<char *>(&r), sizeof(r));)
+    for (v2p_tracefs_event_t r = {}; in.read(reinterpret_cast<char *>(&r), sizeof(r));)
         evs.push_back(r);
     in.close();
     std::remove(v2p_bin_path.c_str());

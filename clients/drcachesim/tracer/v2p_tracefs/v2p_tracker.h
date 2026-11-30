@@ -157,7 +157,7 @@ private:
 
     // Pre-allocated buffer for the reader thread to store any partial lines that may
     // arrive from the tracefs subsystem.
-    char pipe_remainder_[PIPE_REMAINDER_CAP] = { };
+    char pipe_remainder_[PIPE_REMAINDER_CAP] = {};
     size_t pipe_remainder_len_ = 0;
 
     std::vector<std::string> registered_probes_;
@@ -173,7 +173,7 @@ private:
     drmemtrace_open_file_func_t open_file_func_ = nullptr;
     drmemtrace_write_file_func_t write_file_func_ = nullptr;
     drmemtrace_close_file_func_t close_file_func_ = nullptr;
-    v2p_tracefs_event_t out_buf_[OUT_BUF_CAP] = { };
+    v2p_tracefs_event_t out_buf_[OUT_BUF_CAP] = {};
     size_t out_buf_count_ = 0;
     int trace_pipe_fd_ = -1;
     int kpageflags_fd_ = -1;
@@ -184,7 +184,7 @@ private:
 
     // Hashtable used to map virtual page to physical page and deduplicate unchanged
     // mappings.
-    hashtable_t current_page_table_ = { };
+    hashtable_t current_page_table_ = {};
     bool page_table_initialized_ = false;
 };
 
