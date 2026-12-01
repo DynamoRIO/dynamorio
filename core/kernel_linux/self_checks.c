@@ -41,8 +41,6 @@
 
 #ifdef KERNEL_MODULE_SELF_CHECKS
 
-#    include <uapi/linux/fcntl.h> /* For F_GETFL. */
-
 typedef enum {
     SELF_CHECK_PASS,
     SELF_CHECK_FAIL,
@@ -319,17 +317,21 @@ check_syscall_under_dr(const syscall_check_t *syscall)
 static self_check_result_t
 check_syscalls_under_dr(void)
 {
+    /* Linux UAPI constants.  We avoid including kernel headers in this file. */
+    enum {
+        LINUX_F_GETFL = 3,
+        LINUX_PRIO_PROCESS = 0,
+    };
+
     static const syscall_check_t syscalls[] = {
         /* Takes and releases the file table's spinlock before failing on the invalid
          * descriptor.
          */
         { .name = "close", .args = { -1 } },
         /* Looks up descriptor 0 and dispatches on the command. */
-        { .name = "fcntl", .args = { 0, F_GETFL } },
-        /* Reads the calling process's nice value.  The arguments are PRIO_PROCESS,
-         * whose kernel header conflicts with DR's definitions, and 0 for the caller.
-         */
-        { .name = "getpriority", .args = { 0, 0 } },
+        { .name = "fcntl", .args = { 0, LINUX_F_GETFL } },
+        /* Reads the calling process's nice value (0 selects the caller). */
+        { .name = "getpriority", .args = { LINUX_PRIO_PROCESS, 0 } },
         /* Reads the parent's process ID. */
         { .name = "getppid" },
     };
