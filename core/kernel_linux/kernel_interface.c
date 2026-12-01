@@ -1013,7 +1013,7 @@ kernel_find_syscall_handler(const char *name)
 
     char symbol[64];
     int length = snprintf(symbol, sizeof(symbol), SYSCALL_HANDLER_PREFIX "%s", name);
-    if (length < 0 || length >= sizeof(symbol)) {
+    if (length < 0 || (size_t)length >= sizeof(symbol)) {
         return NULL;
     }
     return kernel_find_symbol(symbol, NULL);
