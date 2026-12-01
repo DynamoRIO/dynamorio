@@ -267,10 +267,11 @@ check_run_under_dr(void)
 typedef struct {
     const char *name;
     long args[3];
+    bool expect_failure;
 } syscall_check_t;
 
 /* Verifies that the kernel's handler for |syscall| returns the same result under DR as
- * natively.  Fails if the kernel has no such handler.
+ * natively, and succeeds or fails as expected.  Fails if the kernel has no such handler.
  */
 static self_check_result_t
 check_syscall_under_dr(const syscall_check_t *syscall)
@@ -302,6 +303,11 @@ check_syscall_under_dr(const syscall_check_t *syscall)
                    under_dr_result, native_result);
         return SELF_CHECK_FAIL;
     }
+    if ((native_result < 0) != syscall->expect_failure) {
+        print_file(STDERR, "Self-check failed: expected %s, got %ld\n",
+                   syscall->expect_failure ? "failure" : "success", native_result);
+        return SELF_CHECK_FAIL;
+    }
     return SELF_CHECK_PASS;
 }
 
@@ -323,7 +329,7 @@ check_syscalls_under_dr(void)
         /* Takes and releases the file table's spinlock before failing on the invalid
          * descriptor.
          */
-        { .name = "close", .args = { -1 } },
+        { .name = "close", .args = { -1 }, .expect_failure = true },
         /* Looks up descriptor 0 and dispatches on the command. */
         { .name = "fcntl", .args = { 0, LINUX_F_GETFL } },
         /* Reads the calling process's nice value (0 selects the caller). */
