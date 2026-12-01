@@ -654,11 +654,6 @@ append_restore_xflags(dcontext_t *dcontext, instrlist_t *ilist, bool absolute)
                            opnd_create_reg(DR_REG_A0),
                            opnd_create_immed_int(FCSR, OPSZ_12b)));
     if (proc_has_feature(FEATURE_VECTOR)) {
-        APP(ilist, RESTORE_FROM_DC(dcontext, DR_REG_A0, VSTART_OFFSET));
-        APP(ilist,
-            INSTR_CREATE_csrrw(dcontext, opnd_create_reg(DR_REG_ZERO),
-                               opnd_create_reg(DR_REG_A0),
-                               opnd_create_immed_int(VSTART, OPSZ_12b)));
         APP(ilist, RESTORE_FROM_DC(dcontext, DR_REG_A0, VCSR_OFFSET));
         APP(ilist,
             INSTR_CREATE_csrrw(dcontext, opnd_create_reg(DR_REG_ZERO),
@@ -670,6 +665,13 @@ append_restore_xflags(dcontext_t *dcontext, instrlist_t *ilist, bool absolute)
         APP(ilist,
             INSTR_CREATE_vsetvl(dcontext, opnd_create_reg(DR_REG_A0),
                                 opnd_create_reg(DR_REG_A0), opnd_create_reg(DR_REG_A1)));
+
+        /* vsetvl clears vstart. Restore it after setting vl and vtype. */
+        APP(ilist, RESTORE_FROM_DC(dcontext, DR_REG_A0, VSTART_OFFSET));
+        APP(ilist,
+            INSTR_CREATE_csrrw(dcontext, opnd_create_reg(DR_REG_ZERO),
+                               opnd_create_reg(DR_REG_A0),
+                               opnd_create_immed_int(VSTART, OPSZ_12b)));
     }
 }
 
