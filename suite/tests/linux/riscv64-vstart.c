@@ -51,22 +51,21 @@ main(void)
     /* The taken branch ends the block. On the first execution, the target
      * has no cached fragment yet, forcing the dispatcher to restore vstart.
      */
-    __asm__ __volatile__(
-        ".option push\n\t"
-        ".option arch, +v\n\t"
-        "vsetivli zero, 4, e8, m1, ta, ma\n\t"
-        "vle8.v v0, (%[input])\n\t"
-        "li t0, 1\n\t"
-        "csrw vstart, t0\n\t"
-        "bnez t0, 1f\n\t"
-        "unimp\n\t"
-        "1:\n\t"
-        "vse8.v v0, (%[output])\n\t"
-        "csrr %[vstart], vstart\n\t"
-        ".option pop"
-        : [vstart] "=r"(vstart)
-        : [input] "r"(input), [output] "r"(output)
-        : "t0", "v0", "memory");
+    __asm__ __volatile__(".option push\n\t"
+                         ".option arch, +v\n\t"
+                         "vsetivli zero, 4, e8, m1, ta, ma\n\t"
+                         "vle8.v v0, (%[input])\n\t"
+                         "li t0, 1\n\t"
+                         "csrw vstart, t0\n\t"
+                         "bnez t0, 1f\n\t"
+                         "unimp\n\t"
+                         "1:\n\t"
+                         "vse8.v v0, (%[output])\n\t"
+                         "csrr %[vstart], vstart\n\t"
+                         ".option pop"
+                         : [vstart] "=r"(vstart)
+                         : [input] "r"(input), [output] "r"(output)
+                         : "t0", "v0", "memory");
 
     if (memcmp(output, expected, sizeof(output)) != 0 || vstart != 0) {
         print("Unexpected RVV store result: %d %d %d %d, vstart=%lu\n", output[0],
