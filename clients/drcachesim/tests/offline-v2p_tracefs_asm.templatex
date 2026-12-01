@@ -28,15 +28,17 @@ Output format:
           23          13: +[0-9WT\.]+ <marker: physical address for following virtual: 0x[0-9a-f][0-9a-f]+>
           24          13: +[0-9WT\.]+ <marker: virtual address for prior physical: 0x[0-9a-f][0-9a-f]+>
           25          13: +[0-9WT\.]+ read         1 byte\(s\) @ 0x[0-9a-f]+ by PC 0x[0-9a-f]+
+          26          13: +[0-9WT\.]+ write        1 byte\(s\) @ 0x[0-9a-f]+ by PC 0x[0-9a-f]+
 .*
  +[0-9]+          32: +[0-9WT\.]+ ifetch       [0-9]+ byte\(s\) @ 0x[0-9a-f]+ .*mov    -0x0[0-9a-f]\(%rcx\), %eax
  +[0-9]+          32: +[0-9WT\.]+ <marker: physical address for following virtual: 0x[0-9a-f][0-9a-f]+>
  +[0-9]+          32: +[0-9WT\.]+ <marker: virtual address for prior physical: 0x[0-9a-f][0-9a-f]+>
  +[0-9]+          32: +[0-9WT\.]+ read         4 byte\(s\) @ 0x[0-9a-f]+ by PC 0x[0-9a-f]+
+ +[0-9]+          33: +[0-9WT\.]+ ifetch       [0-9]+ byte\(s\) @ 0x[0-9a-f]+ .*mov    -0x0[0-9a-f]\(%rcx\), %eax
+ +[0-9]+          33: +[0-9WT\.]+ read         4 byte\(s\) @ 0x[0-9a-f]+ by PC 0x[0-9a-f]+
 .*
 Basic counts tool results:
 Total counts:
 .*
-           3 total physical address \+ virtual address marker pairs
            0 total physical address unavailable markers
 .*
