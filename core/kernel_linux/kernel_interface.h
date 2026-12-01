@@ -203,6 +203,21 @@ kernel_irq_save(void);
 void
 kernel_irq_restore(unsigned long flags);
 
+/* Returns the kernel's handler for the system call |name| (e.g., "getpid"), or NULL if
+ * the kernel has no handler with that name.
+ */
+void *
+kernel_find_syscall_handler(const char *name);
+
+/* Calls |handler|, which kernel_find_syscall_handler() returned, with |arg0|, |arg1|,
+ * and |arg2| as the first three system call arguments, and returns its result.  The
+ * handler runs in the caller's context rather than behind the kernel's system call
+ * entry path, so the caller must choose a system call and arguments that are safe
+ * there.
+ */
+long
+kernel_call_syscall_handler(void *handler, long arg0, long arg1, long arg2);
+
 __attribute__((format(__printf__, 1, 2))) void
 kernel_printk(const char *fmt, ...);
 

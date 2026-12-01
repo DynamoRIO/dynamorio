@@ -41,6 +41,8 @@
 
 #ifdef KERNEL_MODULE_SELF_CHECKS
 
+#    include <uapi/linux/fcntl.h> /* For F_GETFL. */
+
 typedef enum {
     SELF_CHECK_PASS,
     SELF_CHECK_FAIL,
@@ -259,12 +261,94 @@ check_run_under_dr(void)
     return SELF_CHECK_PASS;
 }
 
+/* A system call for check_syscalls_under_dr() to run.  Its handler is called directly
+ * with IRQs masked, without the kernel's system call entry and exit paths, so the
+ * system call must neither sleep nor access user memory.  It must also change no state
+ * with these arguments: the handler runs twice, in the calling process's context.
+ */
+typedef struct {
+    const char *name;
+    long args[3];
+} syscall_check_t;
+
+/* Verifies that the kernel's handler for |syscall| returns the same result under DR as
+ * natively.  Fails if the kernel has no such handler.
+ */
+static self_check_result_t
+check_syscall_under_dr(const syscall_check_t *syscall)
+{
+    void *handler = kernel_find_syscall_handler(syscall->name);
+    if (handler == NULL) {
+        print_file(STDERR,
+                   "Self-check failed: no kernel handler found for system call %s\n",
+                   syscall->name);
+        return SELF_CHECK_FAIL;
+    }
+    const long *args = syscall->args;
+
+    CHECK(!dr_app_running_under_dynamorio());
+    /* XXX i#8317: Mask IRQs while running under DR; see check_run_under_dr().  The
+     * native call runs with IRQs masked too, so that both calls run in the same context.
+     */
+    unsigned long flags = kernel_irq_save();
+    long native_result = kernel_call_syscall_handler(handler, args[0], args[1], args[2]);
+    dr_app_start();
+    bool under_dr = dr_app_running_under_dynamorio();
+    long under_dr_result =
+        kernel_call_syscall_handler(handler, args[0], args[1], args[2]);
+    dr_app_stop();
+    kernel_irq_restore(flags);
+    CHECK(!dr_app_running_under_dynamorio());
+    CHECK(under_dr);
+
+    if (under_dr_result != native_result) {
+        print_file(STDERR,
+                   "Self-check failed: system call %s returned %ld under DR and %ld "
+                   "natively\n",
+                   syscall->name, under_dr_result, native_result);
+        return SELF_CHECK_FAIL;
+    }
+    return SELF_CHECK_PASS;
+}
+
+/* Verifies that the kernel's system call handlers return the same results under DR as
+ * natively.  The results are compared with each other rather than with fixed values
+ * because most of them depend on the calling process.  Stops at the first system call
+ * that fails.
+ */
+static self_check_result_t
+check_syscalls_under_dr(void)
+{
+    static const syscall_check_t syscalls[] = {
+        /* Takes and releases the file table's spinlock before failing on the invalid
+         * descriptor.
+         */
+        { .name = "close", .args = { -1 } },
+        /* Looks up descriptor 0 and dispatches on the command. */
+        { .name = "fcntl", .args = { 0, F_GETFL } },
+        /* Reads the calling process's nice value.  The arguments are PRIO_PROCESS,
+         * whose kernel header conflicts with DR's definitions, and 0 for the caller.
+         */
+        { .name = "getpriority", .args = { 0, 0 } },
+        /* Reads the parent's process ID. */
+        { .name = "getppid" },
+    };
+
+    for (size_t i = 0; i < BUFFER_SIZE_ELEMENTS(syscalls); i++) {
+        if (check_syscall_under_dr(&syscalls[i]) != SELF_CHECK_PASS) {
+            return SELF_CHECK_FAIL;
+        }
+    }
+    return SELF_CHECK_PASS;
+}
+
 static const self_check_t self_checks[] = {
     { "tls_segment_mapping", check_tls_segment_mapping },
     { "safe_read", check_safe_read },
     { "kernel_image_reachable_from_vmcode", check_kernel_image_reachable_from_vmcode },
     { "memory_query", check_memory_query },
     { "run_under_dr", check_run_under_dr },
+    { "syscalls_under_dr", check_syscalls_under_dr },
 };
 
 int
