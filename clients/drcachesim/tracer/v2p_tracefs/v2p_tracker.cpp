@@ -176,7 +176,7 @@ void
 v2p_tracker_t::destroy_page_table()
 {
     if (page_table_initialized_) {
-        hashtable_delete(&current_page_table_);
+        drhashtable_delete(&current_page_table_);
         page_table_initialized_ = false;
     }
 }
@@ -361,8 +361,8 @@ v2p_tracker_t::start(pid_t pid, const std::string &output_path, uint32_t buffer_
     if (!write_tracefs_file(instance_dir_ + "/tracing_on", "1"))
         return tracefs_setup_failed();
 
-    hashtable_init_ex(&current_page_table_, PAGE_TABLE_INIT_BITS, HASH_INTPTR,
-                      /*str_dup=*/false, /*synch=*/false, nullptr, nullptr, nullptr);
+    drhashtable_init_ex(&current_page_table_, PAGE_TABLE_INIT_BITS, HASH_INTPTR,
+                        /*str_dup=*/false, /*synch=*/false, nullptr, nullptr, nullptr);
     page_table_initialized_ = true;
     snapshot_pagemap();
 
@@ -553,8 +553,8 @@ v2p_tracker_t::record_page_mapping(uint64_t timestamp_us, uint64_t aligned_vaddr
         // Set bit 0 so physical address 0 is distinct from a lookup miss (NULL); all
         // physical page addresses are page-aligned so bit 0 is always free.
         void *encoded_pa = reinterpret_cast<void *>(pa | 1);
-        void *prev = hashtable_add_replace(&current_page_table_,
-                                           reinterpret_cast<void *>(va), encoded_pa);
+        void *prev = drhashtable_add_replace(&current_page_table_,
+                                             reinterpret_cast<void *>(va), encoded_pa);
         if (prev != encoded_pa)
             changed = true;
     }
@@ -758,8 +758,8 @@ v2p_tracker_t::init_for_testing(pid_t pid, const std::string &output_path,
                                 DR_FILE_WRITE_OVERWRITE IF_UNIX(| DR_FILE_CLOSE_ON_FORK));
     if (out_file_ == INVALID_FILE)
         return false;
-    hashtable_init_ex(&current_page_table_, PAGE_TABLE_INIT_BITS, HASH_INTPTR,
-                      /*str_dup=*/false, /*synch=*/false, nullptr, nullptr, nullptr);
+    drhashtable_init_ex(&current_page_table_, PAGE_TABLE_INIT_BITS, HASH_INTPTR,
+                        /*str_dup=*/false, /*synch=*/false, nullptr, nullptr, nullptr);
     page_table_initialized_ = true;
     running_.store(true, std::memory_order_release);
     return true;

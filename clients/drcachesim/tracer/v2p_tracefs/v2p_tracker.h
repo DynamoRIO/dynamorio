@@ -53,8 +53,8 @@
 #include <vector>
 
 #include "dr_api.h"
+#include "drhashtable.h"
 #include "drmemtrace.h"
-#include "hashtable.h"
 #include "trace_entry.h"
 
 namespace dynamorio {
