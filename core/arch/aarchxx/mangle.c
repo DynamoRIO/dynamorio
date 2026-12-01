@@ -2218,6 +2218,7 @@ is_optimizable_stolen_reg_mov(instr_t *instr, DR_PARAM_OUT reg_id_t *src_out,
             instr_num_srcs(instr) < 4 || opnd_get_immed_int(instr_get_src(instr, 3)) == 0;
 
         if (opnd_is_reg(src1) && src0_is_zero && src1_is_unshifted) {
+            ASSERT(opnd_is_reg(dst));
             *src_out = opnd_get_reg(src1);
             *dst_out = opnd_get_reg(dst);
             return true;
@@ -2225,6 +2226,7 @@ is_optimizable_stolen_reg_mov(instr_t *instr, DR_PARAM_OUT reg_id_t *src_out,
 #endif
 
         if (opnd_is_reg(src0) IF_AARCH64(&&src1_is_zero)) {
+            ASSERT(opnd_is_reg(dst));
             *src_out = opnd_get_reg(src0);
             *dst_out = opnd_get_reg(dst);
             return true;
