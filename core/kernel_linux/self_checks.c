@@ -277,9 +277,7 @@ check_syscall_under_dr(const syscall_check_t *syscall)
 {
     void *handler = kernel_find_syscall_handler(syscall->name);
     if (handler == NULL) {
-        print_file(STDERR,
-                   "Self-check failed: no kernel handler found for system call %s\n",
-                   syscall->name);
+        print_file(STDERR, "Self-check failed: no kernel handler found\n");
         return SELF_CHECK_FAIL;
     }
     const long *args = syscall->args;
@@ -300,10 +298,8 @@ check_syscall_under_dr(const syscall_check_t *syscall)
     CHECK(under_dr);
 
     if (under_dr_result != native_result) {
-        print_file(STDERR,
-                   "Self-check failed: system call %s returned %ld under DR and %ld "
-                   "natively\n",
-                   syscall->name, under_dr_result, native_result);
+        print_file(STDERR, "Self-check failed: returned %ld under DR and %ld natively\n",
+                   under_dr_result, native_result);
         return SELF_CHECK_FAIL;
     }
     return SELF_CHECK_PASS;
@@ -338,6 +334,8 @@ check_syscalls_under_dr(void)
 
     for (size_t i = 0; i < BUFFER_SIZE_ELEMENTS(syscalls); i++) {
         if (check_syscall_under_dr(&syscalls[i]) != SELF_CHECK_PASS) {
+            print_file(STDERR, "Self-check failed for system call %s\n",
+                       syscalls[i].name);
             return SELF_CHECK_FAIL;
         }
     }
