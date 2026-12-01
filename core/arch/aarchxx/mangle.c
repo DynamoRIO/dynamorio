@@ -898,8 +898,6 @@ static void
 mangle_stolen_reg(dcontext_t *dcontext, instrlist_t *ilist, instr_t *instr,
                   instr_t *next_instr, bool instr_to_be_removed);
 
-#ifndef AARCH64
-
 /* i#1662 optimization: we try to pick the same scratch register during
  * mangling to provide more opportunities for optimization,
  * xref insert_save_to_tls_if_necessary().
@@ -907,7 +905,8 @@ mangle_stolen_reg(dcontext_t *dcontext, instrlist_t *ilist, instr_t *instr,
  * Returns the prev reg restore instruction.
  */
 static instr_t *
-find_prior_scratch_reg_restore(dcontext_t *dcontext, instr_t *instr, reg_id_t *prior_reg)
+find_prior_scratch_reg_restore(dcontext_t *dcontext, instr_t *instr, reg_id_t *prior_reg,
+                               int *prior_offs)
 {
     instr_t *prev = instr_get_prev(instr);
     bool tls, spill;
@@ -924,7 +923,8 @@ find_prior_scratch_reg_restore(dcontext_t *dcontext, instr_t *instr, reg_id_t *p
            instr_is_label(prev) && instr_is_our_mangling(prev))
         prev = instr_get_prev(prev);
     if (prev != NULL &&
-        instr_is_DR_reg_spill_or_restore(dcontext, prev, &tls, &spill, prior_reg, NULL)) {
+        instr_is_DR_reg_spill_or_restore(dcontext, prev, &tls, &spill, prior_reg,
+                                         prior_offs)) {
         if (tls && !spill && *prior_reg >= SCRATCH_REG0 && *prior_reg <= SCRATCH_REG_LAST)
             return prev;
     }
@@ -932,38 +932,34 @@ find_prior_scratch_reg_restore(dcontext_t *dcontext, instr_t *instr, reg_id_t *p
     return NULL;
 }
 
-#endif /* !AARCH64 */
-
 /* optimized spill: only if not immediately spilled already */
 static void
 insert_save_to_tls_if_necessary(dcontext_t *dcontext, instrlist_t *ilist, instr_t *where,
                                 reg_id_t reg, ushort slot)
 {
-#ifdef AARCH64
-    /* XXX i#1569: not yet optimized */
-    PRE(ilist, where, instr_create_save_to_tls(dcontext, reg, slot));
-#else
     instr_t *prev;
     reg_id_t prior_reg;
+    int prior_offs;
     DEBUG_DECLARE(bool tls;)
     DEBUG_DECLARE(bool spill;)
 
     /* this routine is only called for non-mbr mangling */
     STATS_INC(non_mbr_spills);
-    prev = find_prior_scratch_reg_restore(dcontext, where, &prior_reg);
-    if (INTERNAL_OPTION(opt_mangle) > 0 && prev != NULL && prior_reg == reg) {
+    prev = find_prior_scratch_reg_restore(dcontext, where, &prior_reg, &prior_offs);
+    /* The restore and spill must use the same slot to share the saved value. */
+    if (INTERNAL_OPTION(opt_mangle) > 0 && prev != NULL && prior_reg == reg &&
+        prior_offs == os_tls_offset(slot)) {
         /* XXX: This looks only for dr_reg_stolen. */
         ASSERT(instr_is_DR_reg_spill_or_restore(dcontext, prev, &tls, &spill, &prior_reg,
                                                 NULL) &&
                tls && !spill && prior_reg == reg);
-        /* remove the redundant restore-spill pair */
+        /* Remove the now-redundant restore. */
         instrlist_remove(ilist, prev);
         instr_destroy(dcontext, prev);
         STATS_INC(non_mbr_respill_avoided);
     } else {
         PRE(ilist, where, instr_create_save_to_tls(dcontext, reg, slot));
     }
-#endif
 }
 
 #ifndef AARCH64
@@ -1871,8 +1867,8 @@ pick_scratch_reg(dcontext_t *dcontext, instr_t *instr, reg_id_t do_not_pick_a,
     if (should_restore != NULL)
         *should_restore = true;
 
-#ifndef AARCH64 /* XXX i#1569: not yet optimized */
-    if (find_prior_scratch_reg_restore(dcontext, instr, &reg) != NULL &&
+    /* Try to reuse the last used scratch reg/slot so we can optimise spills/restores. */
+    if (find_prior_scratch_reg_restore(dcontext, instr, &reg, NULL) != NULL &&
         reg != REG_NULL && !instr_uses_reg(instr, reg) &&
         !reg_overlap(reg, do_not_pick_a) && !reg_overlap(reg, do_not_pick_b) &&
         !reg_overlap(reg, do_not_pick_c) &&
@@ -1888,7 +1884,6 @@ pick_scratch_reg(dcontext_t *dcontext, instr_t *instr, reg_id_t do_not_pick_a,
             LOG(THREAD, LOG_INTERP, 4, "use last scratch reg %s\n", reg_names[reg]);
         });
     } else
-#endif
         reg = REG_NULL;
 
     if (reg == REG_NULL) {
@@ -2182,6 +2177,75 @@ restore_tls_base_to_stolen_reg(dcontext_t *dcontext, instrlist_t *ilist, instr_t
     ASSERT(instr_is_our_mangling(move));
 }
 
+/* Returns true if instr is an instruction mangle_stolen_reg() can optimize into a load or
+ * store. If this function returns true *src_out and *dst_out will be set to the src and
+ * dst registers.
+ * On AArch32 only mov register -> register can be optimized but on AArch64 we can also
+ * optimize mov stolen_reg, #0 because we can turn that into a str with wzr/xzr as the
+ * src.
+ */
+static bool
+is_optimizable_stolen_reg_mov(instr_t *instr, DR_PARAM_OUT reg_id_t *src_out,
+                              DR_PARAM_OUT reg_id_t *dst_out)
+{
+    ASSERT(src_out != NULL);
+    ASSERT(dst_out != NULL);
+
+    int opcode = instr_get_opcode(instr);
+    if (opcode == IF_X64_ELSE(OP_orr, OP_mov)) {
+        opnd_t src0 = instr_get_src(instr, 0);
+        opnd_t dst = instr_get_dst(instr, 0);
+#ifdef AARCH64
+        /* Check for one of:
+         * orr  dst, src, xzr
+         * orr  dst, xzr, src, lsl #0
+         */
+        const bool src0_is_zero =
+            (opnd_is_reg(src0) &&
+             (opnd_get_reg(src0) == DR_REG_XZR || opnd_get_reg(src0) == DR_REG_WZR));
+
+        opnd_t src1 = instr_get_src(instr, 1);
+        const bool src1_is_zero =
+            (opnd_is_reg(src1) &&
+             (opnd_get_reg(src1) == DR_REG_XZR || opnd_get_reg(src1) == DR_REG_WZR));
+
+        const bool src1_is_unshifted =
+            instr_num_srcs(instr) < 4 || opnd_get_immed_int(instr_get_src(instr, 3)) == 0;
+
+        if (opnd_is_reg(src1) && src0_is_zero && src1_is_unshifted) {
+            ASSERT(opnd_is_reg(dst));
+            *src_out = opnd_get_reg(src1);
+            *dst_out = opnd_get_reg(dst);
+            return true;
+        }
+#endif
+
+        if (opnd_is_reg(src0) IF_AARCH64(&&src1_is_zero)) {
+            ASSERT(opnd_is_reg(dst));
+            *src_out = opnd_get_reg(src0);
+            *dst_out = opnd_get_reg(dst);
+            return true;
+        }
+#ifdef AARCH64
+    } else if (opcode == OP_movz) {
+        ASSERT(instr_num_srcs(instr) == 3);
+        opnd_t src = instr_get_src(instr, 0);
+        if (opnd_is_immed_int(src) && opnd_get_immed_int(src) == 0) {
+            /* Treat movz rd, #0 like mov rd, wzr */
+            opnd_t dst = instr_get_dst(instr, 0);
+            ASSERT(opnd_is_reg(dst));
+
+            *src_out = reg_resize_to_opsz(DR_REG_XZR, opnd_get_size(dst));
+            *dst_out = opnd_get_reg(dst);
+            return true;
+        }
+    }
+#else
+    }
+#endif
+    return false;
+}
+
 /* Mangle simple dr_reg_stolen access.
  * dr_reg_stolen in gpr_list is handled in mangle_gpr_list_{read/write}.
  *
@@ -2202,39 +2266,106 @@ mangle_stolen_reg(dcontext_t *dcontext, instrlist_t *ilist, instr_t *instr,
      */
     ASSERT(!instr_is_meta(instr) && instr_uses_reg(instr, dr_reg_stolen));
 
-#ifndef AARCH64 /* XXX i#1569: recognise "move" on AArch64 */
-    /* optimization, convert simple mov to ldr/str:
-     * - "mov r0  -> r10"  ==> "str r0 -> [r10_slot]"
-     * - "mov r10 -> r0"   ==> "ldr [r10_slot] -> r0"
+    /* Optimization, convert simple mov to ldr/str:
+     * AArch32:
+     * - "mov r0  -> stolen_reg"  ==> "str r0 -> [stolen_reg_slot]"
+     * - "mov stolen_reg -> r0"   ==> "ldr [stolen_reg_slot] -> r0"
+     * AArch64:
+     * - "orr  x0, xzr  -> stolen_reg"  ==> "str  x0 -> [stolen_reg_slot]"
+     * - "orr  stolen_reg, xzr  -> x0"  ==> "ldr  [stolen_reg_slot] -> x0"
+     * - "orr  w0, wzr  -> stolen_reg"  ==> "stp  w0, wzr -> [stolen_reg_slot]"
+     * - "orr  stolen_reg, wzr  -> w0"  ==> "ldr  [stolen_reg_slot] -> w0"
+     * - "orr  stolen_reg32, wzr -> stolen_reg"  ==> "str  wzr -> [stolen_reg_slot + 4]"
+     * - "movz #0 -> stolen_reg"        ==>  "str xzr -> [stolen_reg_slot]"
      */
-    if (instr_get_opcode(instr) == OP_mov && opnd_is_reg(instr_get_src(instr, 0))) {
+    reg_id_t src_reg;
+    reg_id_t dst_reg;
+    if (is_optimizable_stolen_reg_mov(instr, &src_reg, &dst_reg)) {
         opnd_t opnd;
-        ASSERT(instr_num_srcs(instr) == 1 && instr_num_dsts(instr) == 1);
+        ASSERT(instr_num_srcs(instr) IF_AARCH64_ELSE(>, ==) 1 &&
+               instr_num_dsts(instr) == 1);
         ASSERT(opnd_is_reg(instr_get_dst(instr, 0)));
-        /* mov rx -> rx, do nothing */
-        if (opnd_same(instr_get_src(instr, 0), instr_get_dst(instr, 0)))
+        /* mov stolen_reg -> stolen_reg */
+        if (src_reg == dst_reg IF_AARCH64(&&reg_get_size(src_reg) == OPSZ_8)) {
             return;
-        /* this optimization changes the original instr, so it is only applied
-         * if instr_to_be_removed is false
+        }
+        /* This optimization changes the original instr, so it is only applied
+         * if instr_to_be_removed is false.
          */
         if (!instr_to_be_removed) {
             opnd = opnd_create_tls_slot(os_tls_offset(TLS_REG_STOLEN_SLOT));
-            if (opnd_get_reg(instr_get_src(instr, 0)) == dr_reg_stolen) {
-                /* mov r10 -> rx, convert to a ldr */
+#ifdef AARCH64
+            if (src_reg == dst_reg && reg_get_size(src_reg) == OPSZ_4) {
+                /* mov stolen_reg32 -> stolen_reg32
+                 *
+                 * 32-bit mov zeroes the upper 32-bits.
+                 * str wzr -> [stolen_reg_slot + 4]
+                 */
+                instr_remove_srcs(dcontext, instr, 1, instr_num_srcs(instr));
+                instr_set_opcode(instr, OP_str);
+                instr_set_src(instr, 0, opnd_create_reg(DR_REG_WZR));
+                instr_set_dst(instr, 0,
+                              opnd_create_sized_tls_slot(
+                                  os_tls_offset(TLS_REG_STOLEN_SLOT) + 4, OPSZ_4));
+                return;
+            } else
+#endif
+                if (src_reg ==
+                    dr_reg_stolen IF_AARCH64(|| src_reg == reg_64_to_32(dr_reg_stolen))) {
+                /* mov stolen_reg -> rx, convert to a ldr */
+#ifdef AARCH64
+                opnd_set_size(&opnd, reg_get_size(src_reg));
+                instr_remove_srcs(dcontext, instr, 1, instr_num_srcs(instr));
+#endif
+
                 instr_set_opcode(instr, OP_ldr);
                 instr_set_src(instr, 0, opnd);
                 return;
-            } else {
-                ASSERT(opnd_get_reg(instr_get_dst(instr, 0)) == dr_reg_stolen);
-                /* mov rx -> r10, convert to a str */
+            }
+#ifdef AARCH64
+            else if (dst_reg == reg_64_to_32(dr_reg_stolen)) {
+                /* The destination is a 32-bit register so we need to zero the upper
+                 * 32-bits of the stolen_reg_slot.
+                 */
+                if (src_reg == DR_REG_WZR) {
+                    /* The whole register is being zeroed so we can just turn this into a
+                     * 64-bit str.
+                     * str xzr -> [stolen_reg_slot]
+                     */
+                    instr_remove_srcs(dcontext, instr, 1, instr_num_srcs(instr));
+                    instr_set_opcode(instr, OP_str);
+                    instr_set_src(instr, 0, opnd_create_reg(DR_REG_XZR));
+                    instr_set_dst(instr, 0, opnd);
+                } else {
+                    /* Zero the upper bits by turning it into a stp where the second
+                     * register is wzr.
+                     * stp  src32, wzr, -> [stolen_reg_slot]
+                     */
+                    if (instr_num_srcs(instr) > 2) {
+                        instr_remove_srcs(dcontext, instr, 2, instr_num_srcs(instr));
+                    }
+                    instr_set_opcode(instr, OP_stp);
+                    instr_set_src(instr, 0, opnd_create_reg(src_reg));
+                    instr_set_src(instr, 1, opnd_create_reg(DR_REG_WZR));
+                    instr_set_dst(instr, 0, opnd);
+                }
+                return;
+            }
+#endif
+            else {
+                ASSERT(dst_reg == dr_reg_stolen);
+                /* mov rx -> stolen_reg, convert to a str */
+#ifdef AARCH64
+                instr_remove_srcs(dcontext, instr, 1, instr_num_srcs(instr));
+#endif
                 instr_set_opcode(instr, OP_str);
+                instr_set_src(instr, 0, opnd_create_reg(src_reg));
                 instr_set_dst(instr, 0, opnd);
                 return;
             }
             ASSERT_NOT_REACHED();
         }
     }
-#endif
 
     /* move stolen reg value into tmp reg for app instr execution */
     tmp = pick_scratch_reg(dcontext, instr, DR_REG_NULL, DR_REG_NULL, DR_REG_NULL, false,
@@ -4479,14 +4610,19 @@ sandbox_top_of_bb(dcontext_t *dcontext, instrlist_t *ilist, bool s2ro, uint flag
     insert_mov_immed_ptrsz(dcontext, (ptr_int_t)start_pc, opnd_create_reg(app_ptr_reg),
                            ilist, instr, NULL, NULL);
 
-    const ptr_uint_t num_iterations = app_size / (AARCH64_INSTR_SIZE * 2);
-    insert_mov_immed_ptrsz(dcontext, num_iterations, opnd_create_reg(loop_counter_reg),
-                           ilist, instr, NULL, NULL);
-
     ASSERT(app_size % AARCH64_INSTR_SIZE == 0);
 
+    const ptr_uint_t num_iterations = app_size / (AARCH64_INSTR_SIZE * 2);
+    const bool loop_needed = num_iterations > 1;
+
+    if (loop_needed) {
+        insert_mov_immed_ptrsz(dcontext, num_iterations,
+                               opnd_create_reg(loop_counter_reg), ilist, instr, NULL,
+                               NULL);
+    }
+
     if (app_size > AARCH64_INSTR_SIZE) {
-        instr_t *loop = INSTR_CREATE_label(dcontext);
+        instr_t *loop = NULL;
         /* bb has at least 2 instruction, loop over them and compare them two at a time.
          * If there are an off number of instructions the last one is handled separately
          * after the loop.
@@ -4500,7 +4636,10 @@ sandbox_top_of_bb(dcontext_t *dcontext, instrlist_t *ilist, bool s2ro, uint flag
          *  cbnz    loop
          *
          */
-        PRE(ilist, instr, loop);
+        if (loop_needed) {
+            loop = INSTR_CREATE_label(dcontext);
+            PRE(ilist, instr, loop);
+        }
         PRE(ilist, instr,
             INSTR_CREATE_ldr_imm(
                 dcontext, opnd_create_reg(copy64_reg), opnd_create_reg(copy_ptr_reg),
@@ -4524,13 +4663,15 @@ sandbox_top_of_bb(dcontext_t *dcontext, instrlist_t *ilist, bool s2ro, uint flag
         PRE(ilist, instr,
             INSTR_CREATE_cbnz(dcontext, opnd_create_instr(exit),
                               opnd_create_reg(scratch)));
-        PRE(ilist, instr,
-            INSTR_CREATE_sub(dcontext, opnd_create_reg(loop_counter_reg),
-                             opnd_create_reg(loop_counter_reg), OPND_CREATE_INT(1)));
+        if (loop_needed) {
+            PRE(ilist, instr,
+                INSTR_CREATE_sub(dcontext, opnd_create_reg(loop_counter_reg),
+                                 opnd_create_reg(loop_counter_reg), OPND_CREATE_INT(1)));
 
-        PRE(ilist, instr,
-            INSTR_CREATE_cbnz(dcontext, opnd_create_instr(loop),
-                              opnd_create_reg(loop_counter_reg)));
+            PRE(ilist, instr,
+                INSTR_CREATE_cbnz(dcontext, opnd_create_instr(loop),
+                                  opnd_create_reg(loop_counter_reg)));
+        }
     }
 
     if ((app_size / AARCH64_INSTR_SIZE) % 2 == 1) {

@@ -1,5 +1,5 @@
 /* **********************************************************
- * Copyright (c) 2015-2025 Google, Inc.  All rights reserved.
+ * Copyright (c) 2015-2026 Google, Inc.  All rights reserved.
  * **********************************************************/
 
 /*
@@ -35,6 +35,7 @@
 #ifndef _MEMREF_H_
 #define _MEMREF_H_
 
+#include <assert.h>
 #include <stdint.h>
 #include <stddef.h> // for size_t
 #include "trace_entry.h"
@@ -117,18 +118,55 @@ tid_from_memref_tid(memref_tid_t tid)
     return tid & ((1ULL << MEMREF_ID_WORKLOAD_SHIFT) - 1);
 }
 
+/**
+ * The physical location of one virtual-to-physical translation touched by a data
+ * access or instruction fetch.
+ */
+typedef struct _memref_phys_t {
+    /**
+     * The physical address of the first byte touched in this translation, or
+     * #MEMREF_PHYS_ADDR_UNKNOWN if the trace has no translation for it.
+     */
+    addr_t addr;
+    /**
+     * The size of the aligned region covered by this translation.
+     */
+    uint64_t translation_size;
+} memref_phys_t;
+
+/** The value of _memref_phys_t.addr when a translation is not available. */
+static constexpr addr_t MEMREF_PHYS_ADDR_UNKNOWN = ~static_cast<addr_t>(0);
+
 /** A trace entry representing a data load, store, or prefetch. */
-struct _memref_data_t {
+typedef struct _memref_data_t {
     trace_type_t type; /**< #TRACE_TYPE_READ, #TRACE_TYPE_WRITE, or type_is_prefetch(). */
     memref_pid_t pid;  /**< Process id. */
     memref_tid_t tid;  /**< Thread id. */
     addr_t addr;       /**< Address of data being loaded or stored. */
     size_t size;       /**< Size of data being loaded or stored. */
     addr_t pc;         /**< Program counter of instruction performing load or store. */
-};
+    /**
+     * The first translation touched by the memory access.
+     * Its addr is the physical address of addr.
+     */
+    memref_phys_t phys0;
+    /**
+     * The number of translations the memory access spans, or 0 if the trace has no
+     * virtual-to-physical information. Translations are counted at the granularity
+     * of their translation_size.
+     */
+    uint32_t num_translations;
+    /**
+     * The remaining num_translations - 1 translations, or nullptr if
+     * num_translations <= 1. Owned by the #dynamorio::drmemtrace::reader_t that
+     * produced this record and only valid until it produces the next record, even in
+     * copies of this record.
+     */
+    const memref_phys_t *phys_rest;
+} memref_data_t;
 
 /** A trace entry representing an instruction fetch. */
-struct _memref_instr_t {
+typedef struct _memref_instr_t {
     trace_type_t type; /**< Matches type_is_instr() or #TRACE_TYPE_INSTR_NO_FETCH. */
     memref_pid_t pid;  /**< Process id. */
     memref_tid_t tid;  /**< Thread id. */
@@ -155,24 +193,38 @@ struct _memref_instr_t {
      * present in trace version #TRACE_ENTRY_VERSION_BRANCH_INFO and higher.
      */
     addr_t indirect_branch_target;
-};
+    /**
+     * The first translation touched by the instruction; its addr is the physical
+     * address of addr.
+     */
+    memref_phys_t phys0;
+    /** The number of translations the instruction spans, or 0 if not translated. */
+    uint32_t num_translations;
+    /**
+     * The remaining num_translations - 1 translations, or nullptr if
+     * num_translations <= 1. Owned by the #dynamorio::drmemtrace::reader_t that
+     * produced this record and only valid until it produces the next record, even in
+     * copies of this record.
+     */
+    const memref_phys_t *phys_rest;
+} memref_instr_t;
 
 /** A trace entry representing a software-requested explicit cache flush. */
-struct _memref_flush_t {
+typedef struct _memref_flush_t {
     trace_type_t type; /**< #TRACE_TYPE_INSTR_FLUSH or #TRACE_TYPE_DATA_FLUSH. */
     memref_pid_t pid;  /**< Process id. */
     memref_tid_t tid;  /**< Thread id. */
     addr_t addr;       /**< The start address of the region being flushed. */
     size_t size;       /**< The size of the region being flushed. */
     addr_t pc;         /**< Program counter of the instruction requesting the flush. */
-};
+} memref_flush_t;
 
 /** A trace entry representing a thread exit. */
-struct _memref_thread_exit_t {
+typedef struct _memref_thread_exit_t {
     trace_type_t type; /**< #TRACE_TYPE_THREAD_EXIT. */
     memref_pid_t pid;  /**< Process id. */
     memref_tid_t tid;  /**< Thread id. */
-};
+} memref_thread_exit_t;
 
 /**
  * A trace entry containing metadata identifying some event that occurred at this
@@ -182,13 +234,13 @@ struct _memref_thread_exit_t {
  * exception dispatcher on Windows, or a system call that changes the context such as
  * a signal return.
  */
-struct _memref_marker_t {
+typedef struct _memref_marker_t {
     trace_type_t type;               /**< #TRACE_TYPE_MARKER. */
     memref_pid_t pid;                /**< Process id. */
     memref_tid_t tid;                /**< Thread id. */
     trace_marker_type_t marker_type; /**< Identifies the type of marker. */
     uintptr_t marker_value; /**< A value whose meaning depends on the marker type. */
-};
+} memref_marker_t;
 
 /**
  * To enable #memref_t to be default initialized reliably, a byte array is defined
@@ -214,6 +266,12 @@ constexpr int MEMREF_T_SIZE_BYTES = sizeof(_memref_instr_t);
  * Note that #memref_t is **not** initialized by default.  The _raw_bytes array
  * is added to the union as its first member to make sure a #memref_t object
  * can be fully initialized if desired, for example `memref_t memref = {};`.
+ *
+ * A #memref_t is not fully self-contained: the phys_rest field of the data and
+ * instruction structures points to storage owned by the
+ * #dynamorio::drmemtrace::reader_t that produced the record, which is only valid
+ * until the reader produces the next record. A copy of a #memref_t shares that
+ * storage, so the phys_rest of a copy kept beyond the next record must not be used.
  */
 typedef union _memref_t {
     // The C standard allows us to reference the type field of any of these, and the
@@ -224,11 +282,11 @@ typedef union _memref_t {
     // to avoid incomplete initialization due to padding or alignment constraints within a
     // struct.  This array is not intended to be used for memref_t access.
     uint8_t _raw_bytes[MEMREF_T_SIZE_BYTES]; /**< Do not use: for init only. */
-    struct _memref_data_t data;              /**< A data load or store. */
-    struct _memref_instr_t instr;            /**< An instruction fetch. */
-    struct _memref_flush_t flush;            /**< A software-initiated cache flush. */
-    struct _memref_thread_exit_t exit;       /**< A thread exit. */
-    struct _memref_marker_t marker;          /**< A marker holding metadata. */
+    memref_data_t data;                      /**< A data load or store. */
+    memref_instr_t instr;                    /**< An instruction fetch. */
+    memref_flush_t flush;                    /**< A software-initiated cache flush. */
+    memref_thread_exit_t exit;               /**< A thread exit. */
+    memref_marker_t marker;                  /**< A marker holding metadata. */
 } memref_t;
 
 static inline bool
@@ -244,6 +302,34 @@ memref_has_pc(const memref_t &memref, uint64_t &pc)
         return true;
     }
     return false;
+}
+
+/**
+ * Returns the number of translations touched by a data access or instruction fetch,
+ * or 0 for any other record or if the trace has no virtual-to-physical information.
+ */
+static inline uint32_t
+memref_num_translations(const memref_t &memref)
+{
+    if (is_any_instr_type(memref.instr.type))
+        return memref.instr.num_translations;
+    if (memref.data.type == TRACE_TYPE_READ || memref.data.type == TRACE_TYPE_WRITE ||
+        type_is_prefetch(memref.data.type))
+        return memref.data.num_translations;
+    return 0;
+}
+
+/**
+ * Returns the i-th translation touched by a data access or instruction fetch, where
+ * i < memref_num_translations(memref).
+ */
+static inline const memref_phys_t &
+memref_phys(const memref_t &memref, uint32_t i)
+{
+    assert(i < memref_num_translations(memref));
+    if (is_any_instr_type(memref.instr.type))
+        return i == 0 ? memref.instr.phys0 : memref.instr.phys_rest[i - 1];
+    return i == 0 ? memref.data.phys0 : memref.data.phys_rest[i - 1];
 }
 
 static_assert(sizeof(memref_t) == MEMREF_T_SIZE_BYTES,
