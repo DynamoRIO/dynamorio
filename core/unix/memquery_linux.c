@@ -289,10 +289,10 @@ memquery_iterator_next_using_ioctl(memquery_iter_t *iter)
     /* The behaviour we want for an unmapped query_addr is different depending on whether
      * this is the first iteration or not.
      * The memquery_iterator interface says the iterator should start at the region
-     * covering the hint address, or an earlier address so for the first iteration we need
-     * to detect if the address in unmapped and start again at the beginning of memory if
-     * it is. For all subsequent iterations we need to skip over unmapped addresses to the
-     * next mapping.
+     * covering the hint address, or an earlier address. So for the first iteration we
+     * need to detect if the address in unmapped and start again at the beginning of
+     * memory if it is. For all subsequent iterations we need to skip over unmapped
+     * addresses to the next mapping.
      */
     query.query_flags = mi->first_iteration ? 0 : PROCMAP_QUERY_COVERING_OR_NEXT_VMA;
     query.query_addr = (ptr_uint_t)mi->query_addr;
