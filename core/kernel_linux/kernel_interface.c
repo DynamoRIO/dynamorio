@@ -1004,9 +1004,7 @@ kernel_irq_restore(unsigned long flags)
 #    error "Unsupported architecture"
 #endif
 
-typedef long (*syscall_handler_t)(const struct pt_regs *regs);
-
-void *
+kernel_syscall_handler_t
 kernel_find_syscall_handler(const char *name)
 {
     KERNEL_ASSERT(name != NULL);
@@ -1016,18 +1014,16 @@ kernel_find_syscall_handler(const char *name)
     if (length < 0 || (size_t)length >= sizeof(symbol)) {
         return NULL;
     }
-    return kernel_find_symbol(symbol, NULL);
+    return (kernel_syscall_handler_t)kernel_find_symbol(symbol, NULL);
 }
 
-long
-kernel_call_syscall_handler(void *handler, long arg0, long arg1, long arg2)
+const struct pt_regs *
+kernel_init_syscall_regs(long arg0, long arg1, long arg2)
 {
-    KERNEL_ASSERT(handler != NULL);
+    /* Not reentrant: the caller serializes calls. */
+    static struct pt_regs regs;
 
-    /* A handler reads its arguments from the user registers saved at system call
-     * entry.
-     */
-    struct pt_regs regs = { 0 };
+    memset(&regs, 0, sizeof(regs));
 #ifdef CONFIG_X86_64
     regs.di = arg0;
     regs.si = arg1;
@@ -1039,7 +1035,7 @@ kernel_call_syscall_handler(void *handler, long arg0, long arg1, long arg2)
 #else
 #    error "Unsupported architecture"
 #endif
-    return ((syscall_handler_t)handler)(&regs);
+    return &regs;
 }
 
 void

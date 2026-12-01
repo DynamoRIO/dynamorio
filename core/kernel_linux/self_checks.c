@@ -276,23 +276,26 @@ typedef struct {
 static self_check_result_t
 check_syscall_under_dr(const syscall_check_t *syscall)
 {
-    void *handler = kernel_find_syscall_handler(syscall->name);
+    kernel_syscall_handler_t handler = kernel_find_syscall_handler(syscall->name);
     if (handler == NULL) {
         print_file(STDERR, "Self-check failed: no kernel handler found\n");
         return SELF_CHECK_FAIL;
     }
-    const long *args = syscall->args;
+    /* Prepare the handler's arguments before entering DR, and call the handler directly,
+     * so that as little code as possible besides the handler runs under DR.
+     */
+    const struct pt_regs *regs =
+        kernel_init_syscall_regs(syscall->args[0], syscall->args[1], syscall->args[2]);
 
     CHECK(!dr_app_running_under_dynamorio());
     /* XXX i#8317: Mask IRQs while running under DR; see check_run_under_dr().  The
      * native call runs with IRQs masked too, so that both calls run in the same context.
      */
     unsigned long flags = kernel_irq_save();
-    long native_result = kernel_call_syscall_handler(handler, args[0], args[1], args[2]);
+    long native_result = handler(regs);
     dr_app_start();
     bool under_dr = dr_app_running_under_dynamorio();
-    long under_dr_result =
-        kernel_call_syscall_handler(handler, args[0], args[1], args[2]);
+    long under_dr_result = handler(regs);
     dr_app_stop();
     kernel_irq_restore(flags);
     CHECK(!dr_app_running_under_dynamorio());
