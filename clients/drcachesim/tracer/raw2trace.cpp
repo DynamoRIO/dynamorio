@@ -3965,13 +3965,11 @@ raw2trace_t::read_v2p_file()
  *    reach t2 at the end of that buffer (unless an unmapped page fault above forces us
  *    to advance past it sooner).
  *
- *    Because a single raw trace buffer is small relative to the whole program and
- *    background khugepaged THP collapse behavior is inherently non-deterministic
- *    anyway, placing those updates at t2 constrains any inaccuracy to at most one trace
- *    buffer. Finer placement could be worth further study for more complex programs or
- *    system setups. More broadly, it is likely that the real timing of mappings follows
- *    a distribution, so it is more important to preserve that distribution over
- *    multiple runs than to make every run "exactly correct."
+ *    This algorithm works well when a single raw trace buffer is very small relative to
+ *    the whole program. Background khugepaged THP collapse behavior is inherently
+ *    non-deterministic anyway. Note that since timestamps differ across threads, this
+ *    design could result in different threads having effectively different page tables.
+ *    Worth further study if it affects simulation results downstream.
  */
 
 // Applies all contiguous page mappings covered by event to tdata->current_page_table
