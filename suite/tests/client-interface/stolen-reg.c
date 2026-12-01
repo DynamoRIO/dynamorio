@@ -225,6 +225,7 @@ test_optimised_moves(void)
                 (input << 1) & 0xffffffff);
 
 #    undef CHECK_INSTR
+#    undef READBACK_FROM_X28
     return true;
 }
 #endif
