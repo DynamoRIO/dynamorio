@@ -2374,16 +2374,21 @@ dynamo_thread_init(byte *dstack_in, priv_mcontext_t *mc, void *os_data,
 #ifdef DEBUG
     if (d_r_stats->loglevel > 0) {
         dcontext->logfile = open_log_file(thread_logfile_name(), NULL, 0);
-        print_file(dcontext->logfile, "%s\n", dynamorio_version_string);
     } else {
         dcontext->logfile = INVALID_FILE;
     }
-    DOLOG(1, LOG_TOP | LOG_THREADS, {
-        LOG(THREAD, LOG_TOP | LOG_THREADS, 1, PRODUCT_NAME " built with: %s\n",
-            DYNAMORIO_DEFINES);
-        LOG(THREAD, LOG_TOP | LOG_THREADS, 1, PRODUCT_NAME " built on: %s\n",
-            dynamorio_buildmark);
-    });
+    /* With -log_to_stderr the thread log is the same stream as the global log, which
+     * already starts with the version and build information.
+     */
+    if (dcontext->logfile != INVALID_FILE && dcontext->logfile != main_logfile) {
+        print_file(dcontext->logfile, "%s\n", dynamorio_version_string);
+        DOLOG(1, LOG_TOP | LOG_THREADS, {
+            LOG(THREAD, LOG_TOP | LOG_THREADS, 1, PRODUCT_NAME " built with: %s\n",
+                DYNAMORIO_DEFINES);
+            LOG(THREAD, LOG_TOP | LOG_THREADS, 1, PRODUCT_NAME " built on: %s\n",
+                dynamorio_buildmark);
+        });
+    }
 
     LOG(THREAD, LOG_TOP | LOG_THREADS, 1, "%sTHREAD %d (dcontext " PFX ")\n\n",
         client_thread ? "CLIENT " : "", d_r_get_thread_id(), dcontext);
