@@ -1598,39 +1598,38 @@ injectee_memset(void *dst, int val, size_t size)
 {
     if (size == 0)
         return dst;
-    byte *cur = (byte *)dst;
-    byte *end = cur + size;
-    ptr_int_t *dst_addr = (ptr_int_t *)ALIGN_BACKWARD(cur, sizeof(ptr_int_t));
+    ptr_int_t *dst_addr = (ptr_int_t *)ALIGN_BACKWARD(dst, sizeof(ptr_int_t));
     ptr_int_t src_val;
     long r;
 
-    if (!ALIGNED(cur, sizeof(ptr_int_t))) {
+    if (!ALIGNED(dst, sizeof(ptr_int_t))) {
         r = our_ptrace(PTRACE_PEEKDATA, injector_info->pid, dst_addr, &src_val);
         if (r < 0)
             return NULL;
-        /* Set the bytes in [cur, min(end, dst_addr + 1)) to val. */
-        size_t offs = (size_t)(cur - (byte *)dst_addr);
+        /* Set the bytes from dst to the end of this word (or dst + size) to val. */
+        size_t offs = (size_t)((byte *)dst - (byte *)dst_addr);
         size_t n = MIN(sizeof(ptr_int_t) - offs, size);
         memset((byte *)&src_val + offs, val, n);
         r = our_ptrace(PTRACE_POKEDATA, injector_info->pid, dst_addr, (void *)src_val);
         if (r < 0)
             return NULL;
         dst_addr++;
+        size -= n;
     }
     memset(&src_val, val, sizeof(src_val));
-    while ((byte *)(dst_addr + 1) <= end) {
+    while (size >= sizeof(ptr_int_t)) {
         r = our_ptrace(PTRACE_POKEDATA, injector_info->pid, dst_addr, (void *)src_val);
         if (r < 0)
             return NULL;
         dst_addr++;
+        size -= sizeof(ptr_int_t);
     }
-    if ((byte *)dst_addr < end) {
+    if (size > 0) {
         r = our_ptrace(PTRACE_PEEKDATA, injector_info->pid, dst_addr, &src_val);
         if (r < 0)
             return NULL;
-        /* Set the remaining bytes in [dst_addr, end) to val. */
-        size_t n = (size_t)(end - (byte *)dst_addr);
-        memset(&src_val, val, n);
+        /* Set the remaining bytes at the start of the final word to val. */
+        memset(&src_val, val, size);
         r = our_ptrace(PTRACE_POKEDATA, injector_info->pid, dst_addr, (void *)src_val);
         if (r < 0)
             return NULL;
