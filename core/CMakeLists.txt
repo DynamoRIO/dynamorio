@@ -37,6 +37,13 @@ include(../make/policies.cmake NO_POLICY_SCOPE)
 # Used to share exported headers with clients.
 add_definitions(-DDYNAMORIO_INTERNAL)
 
+if (UNIX)
+  # i#8325: Clang 21+ recognizes loops like those in our private strlen and
+  # wcslen as idioms and replaces them with calls to the libc routines, leaving
+  # undefined symbols in our libc-independent core libraries.
+  set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fno-builtin-strlen -fno-builtin-wcslen")
+endif (UNIX)
+
 # we have no exe's here, and we want our dll's in the lib dir
 # (could use MODULE instead of SHARED if it would let us link)
 set(EXECUTABLE_OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
