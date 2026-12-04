@@ -964,18 +964,18 @@ write_options(opt_info_t *opt_info, TCHAR *wbuf)
         client_opt_t *client_opts = opt_info->client_opts[i];
         /* i#1542: pick a delimiter that avoids conflicts w/ the client strings */
         char delim = '\"';
-        if (strchr(client_opts->path, delim) || strchr(client_opts->opts, delim)) {
+        if (_tcschr(client_opts->path, delim) || _tcschr(client_opts->opts, delim)) {
             delim = '\'';
-            if (strchr(client_opts->path, delim) || strchr(client_opts->opts, delim)) {
+            if (_tcschr(client_opts->path, delim) || _tcschr(client_opts->opts, delim)) {
                 delim = '`';
-                if (strchr(client_opts->path, delim) ||
-                    strchr(client_opts->opts, delim)) {
+                if (_tcschr(client_opts->path, delim) ||
+                    _tcschr(client_opts->opts, delim)) {
                     return DR_CONFIG_OPTIONS_INVALID;
                 }
             }
         }
         /* no ; allowed */
-        if (strchr(client_opts->path, ';') || strchr(client_opts->opts, ';'))
+        if (_tcschr(client_opts->path, ';') || _tcschr(client_opts->opts, ';'))
             return DR_CONFIG_OPTIONS_INVALID;
         len = _sntprintf(
             wbuf + sofar, bufsz - sofar,
