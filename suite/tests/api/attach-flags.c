@@ -30,65 +30,64 @@
  * DAMAGE.
  */
 
-#include "configure.h"
-#include "dr_api.h"
-#include "tools.h"
+#ifndef ASM_CODE_ONLY /* C code */
+#    include "configure.h"
+#    include "dr_api.h"
+#    include "tools.h"
+
+DWORD WINAPI
+check_flags(void *arg);
 
 int
 main(void)
 {
-    /* Only MOV, JCXZ, and jumps execute in the loop: ZF must remain set. */
-    const byte instructions[] = {
-#ifdef X64
-        0x48, 0x89, 0xca, /* mov rdx, rcx */
-#else
-        0x8b, 0x54, 0x24, 0x04, /* mov edx, [esp+4] */
-#endif
-        0xc7, 0x42, 0x04, 1, 0, 0, 0, /* mov [edx+4], 1: ready */
-        0x31, 0xc0,                   /* xor eax, eax */
-        0x75, 0x08,                   /* jnz failure */
-        0x8b, 0x0a,                   /* mov ecx, [edx] */
-        0xe3, 0x0c,                   /* jcxz success */
-        0xeb, 0xf8,                   /* jmp loop */
-        0x90, 0x90, 0xb8, 1, 0, 0, 0, /* failure: mov eax, 1 */
-#ifdef X64
-        0xc3, 0x90, 0x90,
-#else
-        0xc2, 0x04, 0x00,
-#endif
-        0x31, 0xc0, /* success: xor eax, eax */
-#ifdef X64
-        0xc3
-#else
-        0xc2, 0x04, 0x00
-#endif
-    };
-    volatile LONG state[2] = { 1, 0 };
-    byte *code;
+    volatile LONG spinning = 0;
     HANDLE thread;
-    DWORD old, result;
+    DWORD result;
     INIT();
-    code = VirtualAlloc(NULL, PAGE_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    assert(code != NULL);
-    memcpy(code, instructions, sizeof(instructions));
-    assert(VirtualProtect(code, PAGE_SIZE, PAGE_EXECUTE_READ, &old));
-    assert(FlushInstructionCache(GetCurrentProcess(), code, sizeof(instructions)));
-    thread = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)code, (void *)state, 0, NULL);
+    thread = CreateThread(NULL, 0, check_flags, (void *)&spinning, 0, NULL);
     assert(thread != NULL);
-    while (!state[1])
+    while (!spinning)
         Sleep(1);
 
     // Attach while a native peer has live flags across its loop branches.
     dr_app_setup();
     dr_app_start();
     assert(dr_app_running_under_dynamorio());
-    state[0] = 0;
+    spinning = 0;
     assert(WaitForSingleObject(thread, 10000) == WAIT_OBJECT_0);
     assert(GetExitCodeThread(thread, &result));
     assert(result == 0);
     CloseHandle(thread);
     dr_app_stop_and_cleanup();
-    assert(VirtualFree(code, 0, MEM_RELEASE));
     print("asynchronous attachment preserved flags\n");
     return 0;
 }
+
+#else /* asm code *************************************************************/
+#    include "asm_defines.asm"
+/* clang-format off */
+START_FILE
+
+/* A Windows thread entry point uses stdcall on 32-bit. */
+#define FUNCNAME IF_X64_ELSE(check_flags, check_flags@4)
+        DECLARE_FUNC(FUNCNAME)
+GLOBAL_LABEL(FUNCNAME:)
+        mov      REG_XDX, ARG1
+        xor      eax, eax
+        mov      DWORD [REG_XDX], 1
+        /* Keep ZF set from the ready signal through the last loop iteration. */
+wait_for_attach:
+        mov      ecx, DWORD [REG_XDX]
+        jnz      flags_changed
+        jecxz    done
+        jmp      wait_for_attach
+flags_changed:
+        mov      eax, 1
+done:
+        ret      IF_NOT_X64(4)
+        END_FUNC(FUNCNAME)
+
+END_FILE
+/* clang-format on */
+#endif
