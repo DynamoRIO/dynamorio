@@ -50,6 +50,9 @@ main(void)
 
     /* The taken branch ends the block. On the first execution, the target
      * has no cached fragment yet, forcing the dispatcher to restore vstart.
+     *
+     * vse8.v implicitly reads vstart. With vstart set to 1, it starts at
+     * element 1 and leaves output[0] untouched.
      */
     __asm__ __volatile__(".option push\n\t"
                          ".option arch, +v\n\t"
