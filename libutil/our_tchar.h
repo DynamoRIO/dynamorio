@@ -39,6 +39,7 @@
 #else
 /* Paths always use char on Linux. */
 #    define TCHAR char
+#    define _tcschr strchr
 #    define _tcsstr strstr
 #    define _tcslen strlen
 #    define _tcscmp strcmp

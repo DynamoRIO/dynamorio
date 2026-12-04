@@ -106,7 +106,7 @@ test_register(const char *name, process_id_t pid, bool global, dr_platform_t dr_
     size_t my_priority = 0;
     const char *my_path = "/path/to/libclient.so";
     const char *my_alt_path = "/path/to/libclient-alt.so";
-    const char *my_ops = "-foo -bar";
+    const char *my_ops = "-foo \"quoted value\" -bar";
     check(dr_num_registered_clients(name, pid, global, dr_platform) == 0,
           "should be 0 clients pre-reg");
 
