@@ -37,6 +37,13 @@ include(../make/policies.cmake NO_POLICY_SCOPE)
 # Used to share exported headers with clients.
 add_definitions(-DDYNAMORIO_INTERNAL)
 
+if (UNIX)
+  # i#8325: Clang 21+ recognizes loops like those in our private strlen and
+  # wcslen as idioms and replaces them with calls to the libc routines, leaving
+  # undefined symbols in our libc-independent core libraries.
+  set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fno-builtin-strlen -fno-builtin-wcslen")
+endif (UNIX)
+
 # we have no exe's here, and we want our dll's in the lib dir
 # (could use MODULE instead of SHARED if it would let us link)
 set(EXECUTABLE_OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
@@ -791,7 +798,7 @@ else (UNIX)
     set(LD_FLAGS "${LD_FLAGS} /machine:I386")
   endif (X64)
   set(dynamorio_link_flags
-    "${LD_FLAGS} ${ntimp_flags} ${dynamorio_link_flags} /dll /incremental:no")
+    "${LD_FLAGS} \"${ntimp_flags}\" ${dynamorio_link_flags} /dll /incremental:no")
   set(dynamorio_link_flags
     "${dynamorio_link_flags} ${NOLIBC_DLL_ENTRY} ${FORWARD_TO_NTDLL}")
   # cmake does /out, /implib, and /pdb for us, but we do want map file

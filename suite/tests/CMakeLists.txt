@@ -2929,8 +2929,11 @@ endif (X86 OR AARCH64 OR RISCV64)
 if (X86 OR AARCH64) # XXX i#1551: port asm to ARM
   tobuild_ci(client.strace client-interface/strace.c "" "" "")
   use_DynamoRIO_extension(client.strace.dll drmgr)
-  tobuild_ci(client.thread client-interface/thread.c "-paramx -paramy" "" "")
   tobuild_appdll(client.thread client-interface/thread.c)
+  get_target_path_for_execution(thread_appdll_path
+    client.thread.appdll "${location_suffix}")
+  tobuild_ci(client.thread client-interface/thread.c "-paramx -paramy" ""
+    "${thread_appdll_path}")
 endif (X86 OR AARCH64)
 # XXX: PR 199115 to re-enable fragdel, get some more of the UNIX tests working
 #tobuild_ci(client.fragdel client-interface/fragdel.c "" "" "")
@@ -5173,6 +5176,8 @@ if (BUILD_CLIENTS)
         set(tool.drcacheoff.burst_sleep_nodr ON)
         set(tool.drcacheoff.burst_sleep_nopost ON)
         torunonly_drcacheoff(burst_sleep tool.drcacheoff.burst_sleep "" "" "")
+        # This test can time out on slow machines.
+        set(tool.drcacheoff.burst_sleep_timeout 180)
       endif ()
 
       if (UNIX)
@@ -6462,15 +6467,18 @@ if (UNIX)
     set(linux.rseq_no_reg_compat)
     tobuild(linux.rseq linux/rseq.cpp)
     disable_glibc_rseq(linux.rseq)
+    link_with_pthread(linux.rseq)
     # Test the other sections.  Unfortunately we need a separate binary for each.
     tobuild(linux.rseq_table linux/rseq.cpp)
     append_property_list(TARGET linux.rseq_table
       COMPILE_DEFINITIONS "RSEQ_TEST_USE_OLD_SECTION_NAME")
     disable_glibc_rseq(linux.rseq_table)
+    link_with_pthread(linux.rseq_table)
     tobuild(linux.rseq_noarray linux/rseq.cpp)
     append_property_list(TARGET linux.rseq_noarray
       COMPILE_DEFINITIONS "RSEQ_TEST_USE_NO_ARRAY")
     disable_glibc_rseq(linux.rseq_noarray)
+    link_with_pthread(linux.rseq_noarray)
     # Test attaching, which has a separate lazy rseq check.
     # We build with static DR to also test client interactions.
     tobuild_api(api.rseq linux/rseq.cpp "" "" OFF ON OFF)
@@ -6548,6 +6556,7 @@ else (UNIX)
     add_exe(win32.partial_map win32/partial_map.c)
     torunonly(win32.partial_map_FLAKY win32.partial_map win32/partial_map.c "" "")
   endif (TEST_SUITE)
+  tobuild(win32.placeholder win32/placeholder.c)
   tobuild(win32.protect-datasec win32/protect-datasec.c)
 
   tobuild_dll(win32.rebased win32/rebased.c "")
