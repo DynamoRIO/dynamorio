@@ -2976,6 +2976,7 @@ dynamorio_take_over_threads(dcontext_t *dcontext)
     /* Similarly, with our signal handler back in place, we remove the TLS limit. */
     detacher_tid = INVALID_THREAD_ID;
     SELF_PROTECT_DATASEC(DATASEC_RARELY_PROT);
+    /* i#8323: Signal after clearing detacher_tid to avoid a race with client threads. */
     signal_event(dr_app_started);
     /* TODO i#7805: Add support for all Linux platforms. */
 #ifdef PTRACE_TAKEOVER_SUPPORTED
