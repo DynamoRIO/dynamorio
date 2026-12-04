@@ -60,6 +60,7 @@
 #include <linux/pgtable.h>
 #include <linux/printk.h>
 #include <linux/preempt.h>
+#include <linux/ptrace.h>
 #include <linux/random.h>
 #include <linux/smp.h>
 #include <linux/sort.h>
@@ -990,6 +991,51 @@ void
 kernel_irq_restore(unsigned long flags)
 {
     local_irq_restore(flags);
+}
+
+/* The kernel names the handler of each system call after the architecture's native
+ * system call ABI.
+ */
+#ifdef CONFIG_X86_64
+#    define SYSCALL_HANDLER_PREFIX "__x64_sys_"
+#elif defined(CONFIG_ARM64)
+#    define SYSCALL_HANDLER_PREFIX "__arm64_sys_"
+#else
+#    error "Unsupported architecture"
+#endif
+
+kernel_syscall_handler_t
+kernel_find_syscall_handler(const char *name)
+{
+    KERNEL_ASSERT(name != NULL);
+
+    char symbol[64];
+    int length = snprintf(symbol, sizeof(symbol), SYSCALL_HANDLER_PREFIX "%s", name);
+    if (length < 0 || (size_t)length >= sizeof(symbol)) {
+        return NULL;
+    }
+    return (kernel_syscall_handler_t)kernel_find_symbol(symbol, NULL);
+}
+
+const struct pt_regs *
+kernel_init_syscall_regs(long arg0, long arg1, long arg2)
+{
+    /* Not reentrant: the caller serializes calls. */
+    static struct pt_regs regs;
+
+    memset(&regs, 0, sizeof(regs));
+#ifdef CONFIG_X86_64
+    regs.di = arg0;
+    regs.si = arg1;
+    regs.dx = arg2;
+#elif defined(CONFIG_ARM64)
+    regs.regs[0] = arg0;
+    regs.regs[1] = arg1;
+    regs.regs[2] = arg2;
+#else
+#    error "Unsupported architecture"
+#endif
+    return &regs;
 }
 
 void

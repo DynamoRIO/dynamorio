@@ -203,6 +203,30 @@ kernel_irq_save(void);
 void
 kernel_irq_restore(unsigned long flags);
 
+/* The user registers that the kernel saves at system call entry.  A system call handler
+ * reads its arguments from them.  Defined by the kernel; opaque to DR.
+ */
+struct pt_regs;
+
+/* The kernel's handler for a system call.  It runs in the caller's context rather than
+ * behind the kernel's system call entry path, so the caller must choose a system call
+ * and arguments that are safe there.
+ */
+typedef long (*kernel_syscall_handler_t)(const struct pt_regs *regs);
+
+/* Returns the kernel's handler for the system call |name| (e.g., "getpid"), or NULL if
+ * the kernel has no handler with that name.
+ */
+kernel_syscall_handler_t
+kernel_find_syscall_handler(const char *name);
+
+/* Returns the registers of a system call whose first three arguments are |arg0|, |arg1|,
+ * and |arg2|, for passing to a handler.  The result points to static storage that the
+ * next call overwrites, so callers must not run concurrently.
+ */
+const struct pt_regs *
+kernel_init_syscall_regs(long arg0, long arg1, long arg2);
+
 __attribute__((format(__printf__, 1, 2))) void
 kernel_printk(const char *fmt, ...);
 

@@ -259,12 +259,105 @@ check_run_under_dr(void)
     return SELF_CHECK_PASS;
 }
 
+/* A system call for check_syscalls_under_dr() to run.  Its handler is called directly
+ * with IRQs masked, without the kernel's system call entry and exit paths, so the
+ * system call must neither sleep nor access user memory.  It must also change no state
+ * with these arguments: the handler runs twice, in the calling process's context.
+ */
+typedef struct {
+    const char *name;
+    long args[3];
+    bool expect_failure;
+} syscall_check_t;
+
+/* Verifies that the kernel's handler for |syscall| returns the same result under DR as
+ * natively, and succeeds or fails as expected.  Fails if the kernel has no such handler.
+ */
+static self_check_result_t
+check_syscall_under_dr(const syscall_check_t *syscall)
+{
+    kernel_syscall_handler_t handler = kernel_find_syscall_handler(syscall->name);
+    if (handler == NULL) {
+        print_file(STDERR, "Self-check failed: no kernel handler found\n");
+        return SELF_CHECK_FAIL;
+    }
+    /* Prepare the handler's arguments before entering DR, and call the handler directly,
+     * so that as little code as possible besides the handler runs under DR.
+     */
+    const struct pt_regs *regs =
+        kernel_init_syscall_regs(syscall->args[0], syscall->args[1], syscall->args[2]);
+
+    CHECK(!dr_app_running_under_dynamorio());
+    /* XXX i#8317: Mask IRQs while running under DR; see check_run_under_dr().  The
+     * native call runs with IRQs masked too, so that both calls run in the same context.
+     */
+    unsigned long flags = kernel_irq_save();
+    long native_result = handler(regs);
+    dr_app_start();
+    bool under_dr = dr_app_running_under_dynamorio();
+    long under_dr_result = handler(regs);
+    dr_app_stop();
+    kernel_irq_restore(flags);
+    CHECK(!dr_app_running_under_dynamorio());
+    CHECK(under_dr);
+
+    if (under_dr_result != native_result) {
+        print_file(STDERR, "Self-check failed: returned %ld under DR and %ld natively\n",
+                   under_dr_result, native_result);
+        return SELF_CHECK_FAIL;
+    }
+    if ((native_result < 0) != syscall->expect_failure) {
+        print_file(STDERR, "Self-check failed: expected %s, got %ld\n",
+                   syscall->expect_failure ? "failure" : "success", native_result);
+        return SELF_CHECK_FAIL;
+    }
+    return SELF_CHECK_PASS;
+}
+
+/* Verifies that the kernel's system call handlers return the same results under DR as
+ * natively.  The results are compared with each other rather than with fixed values
+ * because most of them depend on the calling process.  Stops at the first system call
+ * that fails.
+ */
+static self_check_result_t
+check_syscalls_under_dr(void)
+{
+    /* Linux UAPI constants.  We avoid including kernel headers in this file. */
+    enum {
+        LINUX_F_GETFL = 3,
+        LINUX_PRIO_PROCESS = 0,
+    };
+
+    static const syscall_check_t syscalls[] = {
+        /* Takes and releases the file table's spinlock before failing on the invalid
+         * descriptor.
+         */
+        { .name = "close", .args = { -1 }, .expect_failure = true },
+        /* Looks up descriptor 0 and dispatches on the command. */
+        { .name = "fcntl", .args = { 0, LINUX_F_GETFL } },
+        /* Reads the calling process's nice value (0 selects the caller). */
+        { .name = "getpriority", .args = { LINUX_PRIO_PROCESS, 0 } },
+        /* Reads the parent's process ID. */
+        { .name = "getppid" },
+    };
+
+    for (size_t i = 0; i < BUFFER_SIZE_ELEMENTS(syscalls); i++) {
+        if (check_syscall_under_dr(&syscalls[i]) != SELF_CHECK_PASS) {
+            print_file(STDERR, "Self-check failed for system call %s\n",
+                       syscalls[i].name);
+            return SELF_CHECK_FAIL;
+        }
+    }
+    return SELF_CHECK_PASS;
+}
+
 static const self_check_t self_checks[] = {
     { "tls_segment_mapping", check_tls_segment_mapping },
     { "safe_read", check_safe_read },
     { "kernel_image_reachable_from_vmcode", check_kernel_image_reachable_from_vmcode },
     { "memory_query", check_memory_query },
     { "run_under_dr", check_run_under_dr },
+    { "syscalls_under_dr", check_syscalls_under_dr },
 };
 
 int
