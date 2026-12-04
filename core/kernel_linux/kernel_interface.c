@@ -44,11 +44,12 @@
 #    include <asm/tsc.h> /* For tsc_khz. */
 #elif defined(CONFIG_ARM64)
 #    include <asm/arch_timer.h> /* For arch_timer_get_cntfrq(). */
-#    include <asm/cacheflush.h> /* For flush_icache_range(). */
+#    include <asm/cacheflush.h> /* For caches_clean_inval_pou(). */
 #    include <asm/cpufeature.h> /* For read_sanitised_ftr_reg(). */
 #endif
 #include <linux/cpu.h>
 #include <linux/cpumask.h>
+#include <linux/irqflags.h>
 #include <linux/kprobes.h>
 #include <linux/ktime.h>
 #include <linux/limits.h>
@@ -61,6 +62,7 @@
 #include <linux/preempt.h>
 #include <linux/random.h>
 #include <linux/smp.h>
+#include <linux/sort.h>
 #include <linux/stdarg.h>
 #include <linux/string.h>
 #include <linux/uaccess.h>
@@ -595,11 +597,16 @@ kernel_get_cache_line_sizes(size_t *dcache_line_size, size_t *icache_line_size)
 }
 
 void
-kernel_flush_icache_range(void *start, void *end)
+kernel_clear_icache(void *start, void *end)
 {
-    /* flush_icache_range() IPIs all online CPUs, which requires IRQs to be enabled. */
-    KERNEL_ASSERT(!irqs_disabled());
-    flush_icache_range((unsigned long)start, (unsigned long)end);
+    /* Use caches_clean_inval_pou() rather than flush_icache_range():
+     * flush_icache_range() IPIs all online CPUs and cannot be called with IRQs disabled.
+     * This matches user-space clear_icache() behavior.
+     * XXX i#8021: Multi-CPU execution still needs cross-CPU context synchronization
+     * (e.g., ISB on other CPUs) to guarantee observing newly written or patched
+     * shared code (see also i#1911).
+     */
+    caches_clean_inval_pou((unsigned long)start, (unsigned long)end);
 }
 #endif
 
@@ -771,8 +778,28 @@ kernel_walk_code_regions(kernel_memory_region_callback_t callback, void *arg)
     const unsigned long heap_end = heap_start + heap_size;
     KERNEL_ASSERT(heap != NULL && start <= heap_start && heap_end <= end);
 
-    walk_code_range(start, heap_start, callback, arg);
-    walk_code_range(heap_end, end, callback, arg);
+    /* Do not coalesce across this module's MOD_TEXT boundaries: on Linux 6.10+ (execmem),
+     * another module's RX pages can sit immediately before MOD_TEXT.  Merging them into
+     * one region causes app_memory_allocation() to reject the whole region because it
+     * overlaps dynamo_vm_areas while its base is outside is_in_dynamo_dll().
+     */
+    const unsigned long text_start = (unsigned long)THIS_MODULE->mem[MOD_TEXT].base;
+    const unsigned long text_end = text_start + THIS_MODULE->mem[MOD_TEXT].size;
+    KERNEL_ASSERT(PAGE_ALIGNED(text_start) && PAGE_ALIGNED(text_end));
+    KERNEL_ASSERT(start <= text_start && text_start < text_end && text_end <= end);
+
+    if (text_end <= heap_start) {
+        walk_code_range(start, text_start, callback, arg);
+        walk_code_range(text_start, text_end, callback, arg);
+        walk_code_range(text_end, heap_start, callback, arg);
+        walk_code_range(heap_end, end, callback, arg);
+    } else {
+        KERNEL_ASSERT(heap_end <= text_start);
+        walk_code_range(start, heap_start, callback, arg);
+        walk_code_range(heap_end, text_start, callback, arg);
+        walk_code_range(text_start, text_end, callback, arg);
+        walk_code_range(text_end, end, callback, arg);
+    }
 }
 
 bool
@@ -943,6 +970,26 @@ unsigned int
 kernel_get_random_u32(void)
 {
     return get_random_u32();
+}
+
+void
+kernel_sort(void *base, size_t num, size_t size, int (*cmp)(const void *a, const void *b))
+{
+    sort(base, num, size, cmp, NULL);
+}
+
+unsigned long
+kernel_irq_save(void)
+{
+    unsigned long flags;
+    local_irq_save(flags);
+    return flags;
+}
+
+void
+kernel_irq_restore(unsigned long flags)
+{
+    local_irq_restore(flags);
 }
 
 void

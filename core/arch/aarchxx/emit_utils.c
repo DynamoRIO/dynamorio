@@ -41,19 +41,27 @@
 
 #define OPND_ARG1 opnd_create_reg(DR_REG_R0)
 
-/* Load DR's TLS base to dr_reg_stolen via reg_base */
+/* Load DR's TLS base into dr_reg_stolen (using reg_base as scratch in user space). */
 static void
 insert_load_dr_tls_base(dcontext_t *dcontext, instrlist_t *ilist, instr_t *where,
                         reg_id_t reg_base)
 {
-#ifdef AARCH64
+#ifdef LINUX_KERNEL
+    /* In kernel mode, tpidr_el0 holds user-space TLS rather than DR's TLS.
+     * Load this CPU's local_state pointer directly from dcontext (already in REG_DCXT).
+     */
+    PRE(ilist, where,
+        XINST_CREATE_load(dcontext, opnd_create_reg(dr_reg_stolen),
+                          OPND_DC_FIELD(false, dcontext, OPSZ_PTR, LOCAL_STATE_OFFSET)));
+#else
+#    ifdef AARCH64
     /* Load TLS base from user-mode thread pointer/ID register:
      * mrs reg_base, tpidr_el0
      */
     PRE(ilist, where,
         INSTR_CREATE_mrs(dcontext, opnd_create_reg(reg_base),
                          opnd_create_reg(LIB_SEG_TLS)));
-#else // ARM
+#    else // ARM
     /* load TLS base from user-read-only-thread-ID register
      * mrc p15, 0, reg_base, c13, c0, 3
      */
@@ -62,19 +70,21 @@ insert_load_dr_tls_base(dcontext_t *dcontext, instrlist_t *ilist, instr_t *where
                          OPND_CREATE_INT(USR_TLS_COPROC_15), OPND_CREATE_INT(0),
                          opnd_create_reg(DR_REG_CR13), opnd_create_reg(DR_REG_CR0),
                          OPND_CREATE_INT(USR_TLS_REG_OPCODE)));
-#endif
+#    endif
     /* ldr dr_reg_stolen, [reg_base, DR_TLS_BASE_OFFSET] */
     PRE(ilist, where,
         XINST_CREATE_load(dcontext, opnd_create_reg(dr_reg_stolen),
                           OPND_CREATE_MEMPTR(reg_base, DR_TLS_BASE_OFFSET)));
+#endif
 }
 
 /* Having only one thread register (TPIDRURO for ARM, TPIDR_EL0 for AARCH64) shared
  * between app and DR, we steal a register for DR's TLS base in the code cache,
- * and store DR's TLS base into an private lib's TLS slot for accessing in C code.
+ * and store DR's TLS base into a private lib's TLS slot for accessing in C code
+ * (in kernel mode, C code reads it from per-CPU storage instead).
  * On entering the code cache (fcache_enter):
  * - grab gen routine's parameter dcontext and put it into REG_DCXT
- * - load DR's TLS base into dr_reg_stolen from privlib's TLS
+ * - load DR's TLS base into dr_reg_stolen
  */
 void
 append_fcache_enter_prologue(dcontext_t *dcontext, instrlist_t *ilist, bool absolute)

@@ -273,6 +273,22 @@ os_thread_init_finalize(dcontext_t *dcontext, void *os_data)
     /* No-op in kernel mode: there are no signals to inherit, unlike core/unix/os.c. */
 }
 
+void
+os_thread_under_dynamo(dcontext_t *dcontext)
+{
+    /* No-op in kernel mode: there are no POSIX signal masks, itimers, or user-space TLS
+     * contexts to swap on entry, unlike core/unix/os.c.
+     */
+}
+
+void
+os_thread_not_under_dynamo(dcontext_t *dcontext, bool restore_sigblocked)
+{
+    /* No-op in kernel mode: there are no POSIX signal masks, itimers, or user-space TLS
+     * contexts to restore on exit, unlike core/unix/os.c.
+     */
+}
+
 bool
 is_thread_terminated(dcontext_t *dcontext)
 {
@@ -346,6 +362,13 @@ app_pc
 get_application_end(void)
 {
     return (app_pc)kernel_get_image_end();
+}
+
+app_pc
+get_image_entry(void)
+{
+    /* The kernel has already booted; there is no user-space ELF entry point to watch. */
+    return NULL;
 }
 
 char *
@@ -422,6 +445,14 @@ get_module_base(app_pc pc)
         base = ma->start;
     os_get_module_info_unlock();
     return base;
+}
+
+void
+os_check_new_app_module(dcontext_t *dcontext, app_pc pc)
+{
+    /* TODO i#8021: Detect and register newly loaded kernel modules once module tracking
+     * is implemented.
+     */
 }
 
 /* Native module retakeover relies on ELF PLT/GOT and ld.so hooking,
@@ -776,7 +807,7 @@ get_cache_line_size(DR_PARAM_OUT size_t *dcache_line_size,
 void
 clear_icache(void *beg, void *end)
 {
-    kernel_flush_icache_range(beg, end);
+    kernel_clear_icache(beg, end);
 }
 #endif
 
@@ -996,4 +1027,10 @@ void
 diagnost_exit(void)
 {
     /* No-op in kernel mode. */
+}
+
+void
+dr_setjmp_sigmask(dr_jmp_buf_t *buf)
+{
+    /* No-op in kernel mode: there is no POSIX signal mask to save for TRY/EXCEPT. */
 }

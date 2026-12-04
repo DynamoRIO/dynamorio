@@ -81,11 +81,12 @@ kernel_get_timestamp_counter_khz(void);
 void
 kernel_get_cache_line_sizes(size_t *dcache_line_size, size_t *icache_line_size);
 
-/* Makes instructions written to [start, end) visible to instruction fetch on all
- * online CPUs. Must be called with IRQs enabled.
+/* Cleans the D-cache and invalidates the I-cache to the Point of Unification for
+ * [start, end), synchronizing instruction fetch on this CPU only (no cross-CPU IPI).
+ * Safe to call with IRQs disabled.
  */
 void
-kernel_flush_icache_range(void *start, void *end);
+kernel_clear_icache(void *start, void *end);
 #endif
 
 /* Reports the per-CPU buffer capacity and alignment in bytes. Both output pointers
@@ -135,9 +136,10 @@ kernel_get_module_text_end(void);
 void
 kernel_walk_module_regions(kernel_memory_region_callback_t callback, void *arg);
 
-/* Walks the present pages in the kernel virtual address range that holds kernel code
- * excluding DR's own heap. Calls |callback| once for each maximal run of virtually
- * contiguous pages that have identical KERNEL_MEMPROT_* protection.
+/* Walks the present pages in the kernel virtual address range that holds kernel code,
+ * excluding DR's own heap and not coalescing across this module's text boundaries.
+ * Calls |callback| once for each maximal run of virtually contiguous pages within each
+ * sub-range that have identical KERNEL_MEMPROT_* protection.
  */
 void
 kernel_walk_code_regions(kernel_memory_region_callback_t callback, void *arg);
@@ -185,6 +187,21 @@ kernel_query_time_nanos(void);
 /* Returns a random value from the kernel's CRNG. */
 unsigned int
 kernel_get_random_u32(void);
+
+/* Sorts |num| elements of |size| bytes starting at |base| using the kernel's sort(). */
+void
+kernel_sort(void *base, size_t num, size_t size,
+            int (*cmp)(const void *a, const void *b));
+
+/* Disables local IRQs on the current CPU and returns the saved interrupt flags. */
+unsigned long
+kernel_irq_save(void);
+
+/* Restores local IRQ state on the current CPU from flags returned by
+ * kernel_irq_save().
+ */
+void
+kernel_irq_restore(unsigned long flags);
 
 __attribute__((format(__printf__, 1, 2))) void
 kernel_printk(const char *fmt, ...);
