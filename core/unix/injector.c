@@ -1598,39 +1598,39 @@ injectee_memset(void *dst, int val, size_t size)
 {
     if (size == 0)
         return dst;
-    ptr_int_t *dst_addr = (ptr_int_t *)ALIGN_BACKWARD(dst, sizeof(ptr_int_t));
+    ptr_int_t *dst_aligned = (ptr_int_t *)ALIGN_BACKWARD(dst, sizeof(ptr_int_t));
     ptr_int_t src_val;
     long r;
 
     if (!ALIGNED(dst, sizeof(ptr_int_t))) {
-        r = our_ptrace(PTRACE_PEEKDATA, injector_info->pid, dst_addr, &src_val);
+        r = our_ptrace(PTRACE_PEEKDATA, injector_info->pid, dst_aligned, &src_val);
         if (r < 0)
             return NULL;
         /* Set the bytes from dst to the end of this word (or dst + size) to val. */
-        size_t offs = (size_t)((byte *)dst - (byte *)dst_addr);
+        size_t offs = (size_t)((byte *)dst - (byte *)dst_aligned);
         size_t n = MIN(sizeof(ptr_int_t) - offs, size);
         memset((byte *)&src_val + offs, val, n);
-        r = our_ptrace(PTRACE_POKEDATA, injector_info->pid, dst_addr, (void *)src_val);
+        r = our_ptrace(PTRACE_POKEDATA, injector_info->pid, dst_aligned, (void *)src_val);
         if (r < 0)
             return NULL;
-        dst_addr++;
+        dst_aligned++;
         size -= n;
     }
     memset(&src_val, val, sizeof(src_val));
     while (size >= sizeof(ptr_int_t)) {
-        r = our_ptrace(PTRACE_POKEDATA, injector_info->pid, dst_addr, (void *)src_val);
+        r = our_ptrace(PTRACE_POKEDATA, injector_info->pid, dst_aligned, (void *)src_val);
         if (r < 0)
             return NULL;
-        dst_addr++;
+        dst_aligned++;
         size -= sizeof(ptr_int_t);
     }
     if (size > 0) {
-        r = our_ptrace(PTRACE_PEEKDATA, injector_info->pid, dst_addr, &src_val);
+        r = our_ptrace(PTRACE_PEEKDATA, injector_info->pid, dst_aligned, &src_val);
         if (r < 0)
             return NULL;
         /* Set the remaining bytes at the start of the final word to val. */
         memset(&src_val, val, size);
-        r = our_ptrace(PTRACE_POKEDATA, injector_info->pid, dst_addr, (void *)src_val);
+        r = our_ptrace(PTRACE_POKEDATA, injector_info->pid, dst_aligned, (void *)src_val);
         if (r < 0)
             return NULL;
     }
