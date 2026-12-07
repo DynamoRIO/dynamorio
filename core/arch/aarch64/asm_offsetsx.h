@@ -50,6 +50,11 @@ OFFSET(dcontext_t, dstack, 0x9f8)
 OFFSET(dcontext_t, is_exiting, 0xa00)
 #define dcontext_t_OFFSET_is_exiting 0xa00
 
+#ifdef LINUX_KERNEL
+OFFSET(priv_mcontext_t, daif, 276)
+#    define priv_mcontext_t_OFFSET_daif 276
+#endif
+
 OFFSET(priv_mcontext_t, simd, 288)
 #define priv_mcontext_t_OFFSET_simd 288
 SIZE(priv_mcontext_t, 2480)

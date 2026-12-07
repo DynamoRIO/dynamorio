@@ -103,6 +103,9 @@
             uint nzcv; /**< Condition flags (status register). */
             uint fpcr; /**< Floating-Point Control Register. */
             uint fpsr; /**< Floating-Point Status Register. */
+#    ifdef LINUX_KERNEL
+            uint daif; /**< Interrupt Mask Bits. */
+#    endif
         }; /**< AArch64 flag registers. */
     }; /**< The anonymous union of alternative names for flag registers. */
 #    else /* 32-bit */

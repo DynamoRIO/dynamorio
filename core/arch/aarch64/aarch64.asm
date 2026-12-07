@@ -191,6 +191,10 @@ save_priv_mcontext_helper:
         str      w1, [x0, #(16 * ARG_SZ*2 + 8)]
         str      w2, [x0, #(16 * ARG_SZ*2 + 12)]
         str      w3, [x0, #(16 * ARG_SZ*2 + 16)]
+#ifdef LINUX_KERNEL
+        mrs      x1, daif
+        str      w1, [x0, #priv_mcontext_t_OFFSET_daif]
+#endif
         add      x4, x0, #priv_mcontext_t_OFFSET_simd
 
         /* Registers Q0-Q31 map directly to registers V0-V31. */
