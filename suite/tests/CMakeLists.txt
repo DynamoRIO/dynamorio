@@ -3320,6 +3320,18 @@ endif ()
 if (WIN32 AND X86)
   set(api.attach-flags_timeout 30)
   tobuild_api(api.attach-flags api/attach-flags.c "" "" OFF OFF OFF)
+
+  # Reuse the one-shot BB callback without bringing in CRT teardown on detach.
+  add_library(api.windows-reattach.dll SHARED client-interface/unregister.dll.c)
+  set(DynamoRIO_USE_LIBC OFF)
+  setup_test_client_dll_basics(api.windows-reattach.dll)
+  set(DynamoRIO_USE_LIBC ON)
+  get_client_path(reattach_client_path api.windows-reattach.dll api.windows-reattach)
+  tobuild_api(api.windows-reattach api/windows-reattach.c
+    "-client_lib '${reattach_client_path}'" "" OFF OFF ON)
+  # Use the same environment options for both sessions, including paths with spaces.
+  set(api.windows-reattach_standalone_dr OFF)
+  add_dependencies(api.windows-reattach api.windows-reattach.dll)
 endif ()
 
 if (NOT RISCV64)
