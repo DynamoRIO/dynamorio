@@ -167,6 +167,23 @@ dr_init(client_id_t id)
         dr_fprintf(STDERR, "dr_invoke_syscall_as_app failed with %d\n", res);
     if (rlim_raw.rlim_cur == rlim_dr.rlim_cur)
         dr_fprintf(STDERR, "dr_invoke_syscall_as_app failed to go through DR\n");
+#elif defined(WINDOWS) && !defined(X64)
+    if (dr_is_wow64()) {
+        /* Only the exact TEB gate is a syscall, even on newer WOW64 versions. */
+        byte calls[][8] = {
+            { 0x64, 0xff, 0x15, 0xc0 },       /* call dword ptr fs:[0xc0] */
+            { 0x64, 0xff, 0x15, 0xc4 },       /* call dword ptr fs:[0xc4] */
+            { 0x65, 0xff, 0x15, 0xc0 },       /* call dword ptr gs:[0xc0] */
+            { 0x66, 0x64, 0xff, 0x15, 0xc0 }, /* call word ptr fs:[0xc0] */
+        };
+        void *dc = dr_get_current_drcontext();
+        for (uint i = 0; i < BUFFER_SIZE_ELEMENTS(calls); ++i) {
+            instr_t *instr = instr_create(dc);
+            DR_ASSERT(decode(dc, calls[i], instr) != NULL);
+            DR_ASSERT(instr_is_syscall(instr) == (i == 0));
+            instr_destroy(dc, instr);
+        }
+    }
 #endif
 }
 
