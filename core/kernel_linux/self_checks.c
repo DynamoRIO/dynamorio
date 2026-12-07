@@ -237,18 +237,10 @@ check_run_under_dr(void)
     }
 
     CHECK(!dr_app_running_under_dynamorio());
-    /* XXX i#8317: Mask IRQs while running under DR until DR installs its own
-     * interrupt/exception handlers (IDT / VBAR_EL1) and masks IRQs on dstack.
-     * Otherwise an IRQ arriving while DR is on dstack enters Linux's native
-     * vector table; on AArch64 with CONFIG_VMAP_STACK, kernel_ventry tests bit
-     * THREAD_SHIFT of sp and panics in __bad_stack.
-     */
-    unsigned long flags = kernel_irq_save();
     dr_app_start();
     bool under_dr = dr_app_running_under_dynamorio();
     kernel_sort(under_dr_array, count, sizeof(under_dr_array[0]), cmp_uint);
     dr_app_stop();
-    kernel_irq_restore(flags);
     CHECK(!dr_app_running_under_dynamorio());
     CHECK(under_dr);
 
@@ -288,16 +280,11 @@ check_syscall_under_dr(const syscall_check_t *syscall)
         kernel_init_syscall_regs(syscall->args[0], syscall->args[1], syscall->args[2]);
 
     CHECK(!dr_app_running_under_dynamorio());
-    /* XXX i#8317: Mask IRQs while running under DR; see check_run_under_dr().  The
-     * native call runs with IRQs masked too, so that both calls run in the same context.
-     */
-    unsigned long flags = kernel_irq_save();
     long native_result = handler(regs);
     dr_app_start();
     bool under_dr = dr_app_running_under_dynamorio();
     long under_dr_result = handler(regs);
     dr_app_stop();
-    kernel_irq_restore(flags);
     CHECK(!dr_app_running_under_dynamorio());
     CHECK(under_dr);
 
