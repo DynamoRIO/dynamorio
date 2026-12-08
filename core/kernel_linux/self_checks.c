@@ -237,11 +237,13 @@ check_run_under_dr(void)
     }
 
     CHECK(!dr_app_running_under_dynamorio());
+    CHECK(!kernel_irqs_disabled());
     dr_app_start();
     bool under_dr = dr_app_running_under_dynamorio();
     kernel_sort(under_dr_array, count, sizeof(under_dr_array[0]), cmp_uint);
     dr_app_stop();
     CHECK(!dr_app_running_under_dynamorio());
+    CHECK(!kernel_irqs_disabled());
     CHECK(under_dr);
 
     for (size_t i = 0; i < count; i++) {
@@ -252,9 +254,9 @@ check_run_under_dr(void)
 }
 
 /* A system call for check_syscalls_under_dr() to run.  Its handler is called directly
- * with IRQs masked, without the kernel's system call entry and exit paths, so the
- * system call must neither sleep nor access user memory.  It must also change no state
- * with these arguments: the handler runs twice, in the calling process's context.
+ * with preemption disabled, without the kernel's system call entry and exit paths, so
+ * the system call must neither sleep nor access user memory.  It must also change no
+ * state with these arguments: the handler runs twice, in the calling process's context.
  */
 typedef struct {
     const char *name;
@@ -280,12 +282,14 @@ check_syscall_under_dr(const syscall_check_t *syscall)
         kernel_init_syscall_regs(syscall->args[0], syscall->args[1], syscall->args[2]);
 
     CHECK(!dr_app_running_under_dynamorio());
+    CHECK(!kernel_irqs_disabled());
     long native_result = handler(regs);
     dr_app_start();
     bool under_dr = dr_app_running_under_dynamorio();
     long under_dr_result = handler(regs);
     dr_app_stop();
     CHECK(!dr_app_running_under_dynamorio());
+    CHECK(!kernel_irqs_disabled());
     CHECK(under_dr);
 
     if (under_dr_result != native_result) {

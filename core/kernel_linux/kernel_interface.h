@@ -203,6 +203,10 @@ kernel_irq_save(void);
 void
 kernel_irq_restore(unsigned long flags);
 
+/* Returns whether local IRQs are disabled on the current CPU. */
+bool
+kernel_irqs_disabled(void);
+
 /* The user registers that the kernel saves at system call entry.  A system call handler
  * reads its arguments from them.  Defined by the kernel; opaque to DR.
  */
