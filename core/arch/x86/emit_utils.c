@@ -1285,11 +1285,12 @@ append_restore_xflags(dcontext_t *dcontext, instrlist_t *ilist, bool absolute)
      * so popf cannot enable RFLAGS.IF while RSP still points to dstack.
      */
     return;
-#endif
+#else
     APP(ilist, RESTORE_FROM_DC(dcontext, SCRATCH_REG0, XFLAGS_OFFSET));
     APP(ilist, INSTR_CREATE_push(dcontext, opnd_create_reg(SCRATCH_REG0)));
     /* restore eflags temporarily using dstack */
     APP(ilist, INSTR_CREATE_RAW_popf(dcontext));
+#endif
 }
 
 /* append instructions to restore extension registers like xmm
