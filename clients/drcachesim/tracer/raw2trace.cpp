@@ -510,6 +510,7 @@ raw2trace_t::process_marker(raw2trace_thread_data_t *tdata,
          marker_type == TRACE_MARKER_TYPE_PHYSICAL_ADDRESS_NOT_AVAILABLE))
         tdata->has_v2p = true;
     if (marker_type == TRACE_MARKER_TYPE_PAGE_SIZE) {
+        tdata->page_size = static_cast<uint64_t>(marker_val);
         trace_entry_t marker;
         marker.type = TRACE_TYPE_MARKER;
         marker.size = static_cast<unsigned short>(marker_type);
@@ -1083,6 +1084,7 @@ raw2trace_t::process_next_thread_buffer(raw2trace_thread_data_t *tdata,
         if (!maybe_inject_pending_syscall_sequence(tdata, entry, buf_base))
             return false;
         if (entry.timestamp.type == OFFLINE_TYPE_TIMESTAMP) {
+            tdata->next_buffer_timestamp_us = 0;
             // Give subclasses a chance for further action on a timestamp by
             // putting our processing as thought it were a marker at the raw level.
             bool flush_decode_cache = false;
@@ -1344,6 +1346,9 @@ raw2trace_t::do_conversion()
     if (thread_data_.empty())
         return "No thread files found.";
     error = read_syscall_template_file();
+    if (!error.empty())
+        return error;
+    error = read_v2p_file();
     if (!error.empty())
         return error;
     // XXX i#3286: Add a %-completed progress message by looking at the file sizes.
@@ -3817,6 +3822,7 @@ raw2trace_t::open_new_chunk(raw2trace_thread_data_t *tdata)
     tdata->last_encoding_emitted = nullptr;
     // Similarly, tell v2p to start repeating.
     tdata->v2p.start_repeating();
+    tdata->page_marked_in_chunk.clear();
 
     return true;
 }
@@ -3878,6 +3884,140 @@ raw2trace_t::observe_entry_output(raw2trace_thread_data_t *tls,
                                   const trace_entry_t *entry)
 {
     // Nothing to do for us: this is for subclasses.
+}
+
+// Loads timestamped kernel tracefs mapping events from v2p_file_ and sorts
+// them chronologically so post-processing can replay them alongside thread time.
+std::string
+raw2trace_t::read_v2p_file()
+{
+    v2p_tracefs_events_.clear();
+    if (v2p_file_ == nullptr)
+        return "";
+    if (!*v2p_file_)
+        return "Failed to read v2p stream";
+
+    // Read binary tracefs events and verify the trailing V2P_TRACEFS_EVENT_END
+    // sentinel so truncated logs produce a warning.
+    bool saw_end = false;
+    v2p_tracefs_event_t ev = {};
+    while (v2p_file_->read(reinterpret_cast<char *>(&ev), sizeof(ev))) {
+        switch (ev.type) {
+        case V2P_TRACEFS_EVENT_MAP:
+            if (ev.page_count == 0) {
+                return "Invalid V2P_TRACEFS_EVENT_MAP entry with page count of 0 in v2p "
+                       "stream";
+            }
+            v2p_tracefs_events_.push_back(ev);
+            break;
+        case V2P_TRACEFS_EVENT_END: saw_end = true; break;
+        case V2P_TRACEFS_EVENT_INVALID:
+        default:
+            return "Invalid event type " +
+                std::to_string(static_cast<uint32_t>(ev.type)) + " in v2p stream";
+        }
+    }
+
+    // Sort chronologically (stable_sort preserves ring-buffer order on ties).
+    std::stable_sort(v2p_tracefs_events_.begin(), v2p_tracefs_events_.end(),
+                     [](const v2p_tracefs_event_t &a, const v2p_tracefs_event_t &b) {
+                         return a.timestamp_us < b.timestamp_us;
+                     });
+    if (!saw_end) {
+        WARN("v2p stream (%s) is missing its END sentinel (truncated log)",
+             DRMEMTRACE_V2P_LOG_FILENAME);
+    }
+    return "";
+}
+
+// Applies all contiguous page mappings covered by event to tdata->current_page_table
+// and removes any updated virtual pages from tdata->page_marked_in_chunk so their new
+// physical frame will be emitted on next access.
+void
+raw2trace_t::apply_v2p_tracefs_event(raw2trace_thread_data_t *tdata,
+                                     const v2p_tracefs_event_t &event)
+{
+    for (uint64_t i = 0; i < event.page_count; ++i) {
+        uint64_t vpage = event.vaddr + i * tdata->page_size;
+        uint64_t ppage = event.paddr + i * tdata->page_size;
+        auto it = tdata->current_page_table.find(vpage);
+        if (it == tdata->current_page_table.end() || it->second != ppage) {
+            tdata->current_page_table[vpage] = ppage;
+            tdata->page_marked_in_chunk.erase(vpage);
+        }
+    }
+}
+
+// Reads ahead on demand in tdata's raw offline stream up to the next
+// OFFLINE_TYPE_TIMESTAMP (typically the closing timestamp at the end of the current
+// buffer or an earlier syscall/signal timestamp, falling back to
+// tdata->last_timestamp_ if a truncated trace ends without a closing timestamp) and
+// stores it in tdata->next_buffer_timestamp_us. We buffer entries read in this
+// function in tdata->pre_read so normal decoding still processes them in order.
+void
+raw2trace_t::peek_next_buffer_timestamp(raw2trace_thread_data_t *tdata)
+{
+    // First check entries already buffered in pre_read without consuming them.
+    for (const offline_entry_t &e : tdata->pre_read) {
+        if (e.timestamp.type == OFFLINE_TYPE_TIMESTAMP) {
+            tdata->next_buffer_timestamp_us = e.timestamp.usec;
+            return;
+        }
+        if (e.extended.type == OFFLINE_TYPE_EXTENDED &&
+            e.extended.ext == OFFLINE_EXT_TYPE_FOOTER) {
+            tdata->next_buffer_timestamp_us = tdata->last_timestamp_;
+            return;
+        }
+    }
+
+    // Otherwise read ahead up to the next raw timestamp (or thread footer/EOF).
+    // We buffer entries read here in tdata->pre_read so normal decoding still
+    // processes them in order.
+    const offline_entry_t saved_last = tdata->last_entry;
+    const bool saved_is_split = tdata->last_entry_is_split;
+    const offline_entry_t saved_split_first = tdata->last_split_first_entry;
+
+    std::vector<offline_entry_t> lookahead(tdata->pre_read.begin(),
+                                           tdata->pre_read.end());
+    tdata->pre_read.clear();
+
+    uint64_t found_ts = tdata->last_timestamp_;
+    for (;;) {
+        const offline_entry_t *next = get_next_entry(tdata);
+        if (next == nullptr)
+            break;
+        lookahead.push_back(*next);
+        if (next->timestamp.type == OFFLINE_TYPE_TIMESTAMP) {
+            found_ts = next->timestamp.usec;
+            break;
+        }
+        if (next->extended.type == OFFLINE_TYPE_EXTENDED &&
+            next->extended.ext == OFFLINE_EXT_TYPE_FOOTER) {
+            break;
+        }
+    }
+
+    tdata->pre_read.assign(lookahead.begin(), lookahead.end());
+    tdata->last_entry = saved_last;
+    tdata->last_entry_is_split = saved_is_split;
+    tdata->last_split_first_entry = saved_split_first;
+    tdata->next_buffer_timestamp_us = found_ts;
+}
+
+// Returns the first trace timestamp in [start, end), or reads ahead on demand in
+// tdata's raw offline stream when no timestamp is already buffered in [start, end).
+uint64_t
+raw2trace_t::get_next_buffer_timestamp(raw2trace_thread_data_t *tdata,
+                                       const trace_entry_t *start,
+                                       const trace_entry_t *end)
+{
+    for (const trace_entry_t *jt = start; jt < end; ++jt) {
+        if (jt->type == TRACE_TYPE_MARKER && jt->size == TRACE_MARKER_TYPE_TIMESTAMP)
+            return jt->addr;
+    }
+    if (tdata->next_buffer_timestamp_us == 0)
+        peek_next_buffer_timestamp(tdata);
+    return tdata->next_buffer_timestamp_us;
 }
 
 bool
