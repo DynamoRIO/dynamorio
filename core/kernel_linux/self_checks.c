@@ -342,6 +342,62 @@ check_syscalls_under_dr(void)
     return SELF_CHECK_PASS;
 }
 
+/* Verifies that hardware interrupts can fire and return cleanly while executing kernel
+ * code in DR's code cache, and that kernel interrupt-masking changes inside DR are
+ * preserved across code-cache exits and re-entries.
+ */
+static self_check_result_t
+check_irqs_under_dr(void)
+{
+    enum { count = 64 };
+    /* Spin long enough for multiple local timer ticks (1-10 ms each) to arrive while
+     * executing in DR's code cache.
+     */
+    const unsigned long long duration_ns = 100ULL * 1000 * 1000;
+    uint array[count];
+
+    CHECK(!dr_app_running_under_dynamorio());
+    CHECK(!kernel_irqs_disabled());
+
+    unsigned long long start_ns = kernel_query_time_nanos();
+
+    dr_app_start();
+    bool under_dr = dr_app_running_under_dynamorio();
+    bool irqs_enabled_in_cache = !kernel_irqs_disabled();
+
+    /* Keep executing vmlinux code (with indirect comparator calls) across multiple
+     * timer ticks so interrupts are delivered while in the code cache and do not
+     * corrupt kernel registers or stack state.
+     */
+    do {
+        for (size_t i = 0; i < count; i++) {
+            array[i] = (uint)(count - i);
+        }
+        kernel_sort(array, count, sizeof(array[0]), cmp_uint);
+    } while (kernel_query_time_nanos() - start_ns < duration_ns);
+
+    /* Verify that explicit IRQ masking/unmasking inside DR is preserved across
+     * fcache_return / fcache_enter transitions.
+     */
+    unsigned long irq_flags = kernel_irq_save();
+    bool irqs_disabled_after_save = kernel_irqs_disabled();
+    kernel_irq_restore(irq_flags);
+    bool irqs_enabled_after_restore = !kernel_irqs_disabled();
+    dr_app_stop();
+
+    CHECK(!dr_app_running_under_dynamorio());
+    CHECK(!kernel_irqs_disabled());
+    CHECK(under_dr);
+    CHECK(irqs_enabled_in_cache);
+    CHECK(irqs_disabled_after_save);
+    CHECK(irqs_enabled_after_restore);
+    for (size_t i = 1; i < count; i++) {
+        CHECK(array[i - 1] <= array[i]);
+    }
+
+    return SELF_CHECK_PASS;
+}
+
 static const self_check_t self_checks[] = {
     { "tls_segment_mapping", check_tls_segment_mapping },
     { "safe_read", check_safe_read },
@@ -349,6 +405,7 @@ static const self_check_t self_checks[] = {
     { "memory_query", check_memory_query },
     { "run_under_dr", check_run_under_dr },
     { "syscalls_under_dr", check_syscalls_under_dr },
+    { "irqs_under_dr", check_irqs_under_dr },
 };
 
 int
