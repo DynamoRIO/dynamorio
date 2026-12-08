@@ -2655,16 +2655,34 @@ append_fcache_return_common(dcontext_t *dcontext, generated_code_t *code,
      * so if our hook suspends all other threads to protect vs cross-thread
      * attacks, the dstack is not perfectly protected.
      */
-#ifdef AARCH64
+#if defined(X86) && defined(LINUX_KERNEL)
+    /* Save kernel RFLAGS (including IF) and clear IF/DF while RSP is still on
+     * the kernel stack, so an IRQ cannot fire after switching to dstack.
+     */
+    append_save_clear_xflags(dcontext, ilist, absolute);
+    APP(ilist, RESTORE_FROM_DC(dcontext, REG_XSP, DSTACK_OFFSET));
+#elif defined(AARCH64)
+#    ifdef LINUX_KERNEL
+    /* Save the kernel's DAIF and mask IRQ/FIQ before switching SP to dstack so an
+     * interrupt cannot hit Linux's native vector table while SP is on dstack.
+     */
+    APP(ilist,
+        INSTR_CREATE_mrs(dcontext, opnd_create_reg(DR_REG_X1),
+                         opnd_create_reg(DR_REG_DAIF)));
+    APP(ilist, SAVE_TO_DC(dcontext, DR_REG_W1, DAIF_OFFSET));
+    APP(ilist,
+        INSTR_CREATE_msr(dcontext, opnd_create_reg(DR_REG_DAIFSET),
+                         OPND_CREATE_INT8(0x3)));
+#    endif
     APP(ilist, RESTORE_FROM_DC(dcontext, DR_REG_X1, DSTACK_OFFSET));
     APP(ilist,
         XINST_CREATE_move(dcontext, opnd_create_reg(DR_REG_SP),
                           opnd_create_reg(DR_REG_X1)));
+    append_save_clear_xflags(dcontext, ilist, absolute);
 #else
     APP(ilist, RESTORE_FROM_DC(dcontext, REG_XSP, DSTACK_OFFSET));
-#endif
-
     append_save_clear_xflags(dcontext, ilist, absolute);
+#endif
     /* Please note that append_save_simd_reg may change the flags. Therefore, the
      * order matters.
      */
