@@ -1657,7 +1657,7 @@ append_save_simd_reg(dcontext_t *dcontext, instrlist_t *ilist, bool absolute)
  *  SAVE_TO_UPCONTEXT %xbx,xflags_OFFSET # save eflags value
  *
  *  # clear eflags now to avoid app's eflags messing up our ENTER_DR_HOOK
- *  # XXX: this won't work at CPL0 if we ever run there!
+ *  # (and at CPL0 in LINUX_KERNEL, to clear RFLAGS.IF before switching to dstack)
  *  push  0
  *  popf
  */
@@ -1674,8 +1674,10 @@ append_save_clear_xflags(dcontext_t *dcontext, instrlist_t *ilist, bool absolute
 #endif /* X86/ARM */
     APP(ilist, SAVE_TO_DC(dcontext, reg, XFLAGS_OFFSET));
 
-    /* clear eflags now to avoid app's eflags (namely an app std)
-     * messing up our ENTER_DR_HOOK
+    /* Clear eflags now to avoid app's eflags (namely an app std) messing up our
+     * ENTER_DR_HOOK.  In LINUX_KERNEL (CPL0), append_fcache_return_common() also
+     * relies on this popf clearing RFLAGS.IF (as well as DF/AC/TF) before switching
+     * RSP to dstack, so do not replace it with a bare cld.
      */
 #ifdef X86
     /* on x64 a push immed is sign-extended to 64-bit */
