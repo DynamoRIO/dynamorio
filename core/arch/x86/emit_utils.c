@@ -1280,6 +1280,12 @@ append_call_exit_dr_hook(dcontext_t *dcontext, instrlist_t *ilist, bool absolute
 void
 append_restore_xflags(dcontext_t *dcontext, instrlist_t *ilist, bool absolute)
 {
+#ifdef LINUX_KERNEL
+    /* Deferred to append_restore_gpr() after RSP is back on the kernel stack,
+     * so popf cannot enable RFLAGS.IF while RSP still points to dstack.
+     */
+    return;
+#endif
     APP(ilist, RESTORE_FROM_DC(dcontext, SCRATCH_REG0, XFLAGS_OFFSET));
     APP(ilist, INSTR_CREATE_push(dcontext, opnd_create_reg(SCRATCH_REG0)));
     /* restore eflags temporarily using dstack */
@@ -1427,6 +1433,15 @@ append_restore_gpr(dcontext_t *dcontext, instrlist_t *ilist, bool absolute)
         APP(ilist, RESTORE_FROM_DC(dcontext, REG_XDI, XDI_OFFSET));
     APP(ilist, RESTORE_FROM_DC(dcontext, REG_XBP, XBP_OFFSET));
     APP(ilist, RESTORE_FROM_DC(dcontext, REG_XSP, XSP_OFFSET));
+#ifdef LINUX_KERNEL
+    /* RSP is now on the kernel stack with RFLAGS.IF still 0. Push saved RFLAGS
+     * before clobbering REG_DCXT, restore REG_DCXT, then popf to restore all
+     * flags (including IF) right before jmp *%gs:FCACHE_ENTER_TARGET_SLOT.
+     */
+    APP(ilist,
+        INSTR_CREATE_push(dcontext,
+                          OPND_DC_FIELD(absolute, dcontext, OPSZ_PTR, XFLAGS_OFFSET)));
+#endif
     /* must restore esi last */
     if (!absolute) {
         if (TESTANY(SELFPROT_DCONTEXT, dynamo_options.protect_mask))
@@ -1434,6 +1449,9 @@ append_restore_gpr(dcontext_t *dcontext, instrlist_t *ilist, bool absolute)
         else
             APP(ilist, RESTORE_FROM_DC(dcontext, REG_XDI, XDI_OFFSET));
     }
+#ifdef LINUX_KERNEL
+    APP(ilist, INSTR_CREATE_RAW_popf(dcontext));
+#endif
 }
 
 /* helper functions for append_fcache_return_common */
