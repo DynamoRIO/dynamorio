@@ -5035,6 +5035,43 @@ emit_fcache_enter_gonative(dcontext_t *dcontext, generated_code_t *code, byte *p
      * a clean ABI point where the stack is valid and there is no app state
      * beyond TOS.
      */
+#    if defined(AARCH64) && defined(LINUX_KERNEL)
+    /* append_restore_gpr() may have already re-enabled IRQs via DAIF, so do not
+     * write below SP where an interrupt frame could overwrite the spilled values.
+     * Adjust SP by 16 bytes around the spill/reload instead.
+     */
+    APP(&ilist,
+        XINST_CREATE_sub(dcontext, opnd_create_reg(DR_REG_SP),
+                         OPND_CREATE_INT(2 * XSP_SZ)));
+    /* spill r0 */
+    APP(&ilist,
+        XINST_CREATE_store(dcontext, OPND_CREATE_MEMPTR(DR_REG_SP, XSP_SZ),
+                           opnd_create_reg(DR_REG_R0)));
+    /* Load target PC from FCACHE_ENTER_TARGET_SLOT, stored by
+     * append_setup_fcache_target.
+     */
+    APP(&ilist,
+        instr_create_restore_from_tls(dcontext, DR_REG_R0, FCACHE_ENTER_TARGET_SLOT));
+    /* store target PC */
+    APP(&ilist,
+        XINST_CREATE_store(dcontext, OPND_CREATE_MEMPTR(DR_REG_SP, 0),
+                           opnd_create_reg(DR_REG_R0)));
+    /* restore r0 */
+    APP(&ilist,
+        XINST_CREATE_load(dcontext, opnd_create_reg(DR_REG_R0),
+                          OPND_CREATE_MEMPTR(DR_REG_SP, XSP_SZ)));
+    /* restore stolen reg */
+    APP(&ilist,
+        instr_create_restore_from_tls(dcontext, dr_reg_stolen, TLS_REG_STOLEN_SLOT));
+    /* go to stored target PC */
+    APP(&ilist,
+        XINST_CREATE_load(dcontext, opnd_create_reg(DR_REG_R12),
+                          OPND_CREATE_MEMPTR(DR_REG_SP, 0)));
+    APP(&ilist,
+        XINST_CREATE_add(dcontext, opnd_create_reg(DR_REG_SP),
+                         OPND_CREATE_INT(2 * XSP_SZ)));
+    APP(&ilist, INSTR_CREATE_br(dcontext, opnd_create_reg(DR_REG_R12)));
+#    else
     /* spill r0 */
     APP(&ilist,
         XINST_CREATE_store(dcontext, OPND_CREATE_MEMPTR(DR_REG_SP, -XSP_SZ),
@@ -5056,7 +5093,7 @@ emit_fcache_enter_gonative(dcontext_t *dcontext, generated_code_t *code, byte *p
     APP(&ilist,
         instr_create_restore_from_tls(dcontext, dr_reg_stolen, TLS_REG_STOLEN_SLOT));
     /* go to stored target PC */
-#    ifdef AARCH64
+#        ifdef AARCH64
     /* For AArch64, we can't jump through memory like on x86, or write
      * to the PC like on ARM.  For now assume we're at an ABI call
      * boundary (true for dr_app_stop) and we clobber the caller-saved
@@ -5071,10 +5108,11 @@ emit_fcache_enter_gonative(dcontext_t *dcontext, generated_code_t *code, byte *p
         XINST_CREATE_load(dcontext, opnd_create_reg(DR_REG_R12),
                           OPND_CREATE_MEMPTR(DR_REG_SP, -2 * XSP_SZ)));
     APP(&ilist, INSTR_CREATE_br(dcontext, opnd_create_reg(DR_REG_R12)));
-#    else
+#        else
     APP(&ilist,
         INSTR_CREATE_ldr(dcontext, opnd_create_reg(DR_REG_PC),
                          OPND_CREATE_MEMPTR(DR_REG_SP, -2 * XSP_SZ)));
+#        endif
 #    endif
 
     /* now encode the instructions */
