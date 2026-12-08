@@ -6208,6 +6208,22 @@ if (UNIX)
     tobuild(linux.riscv64-vstart linux/riscv64-vstart.c)
     torunonly_native(code_api|linux.riscv64-vstart.native linux.riscv64-vstart
       "" linux/riscv64-vstart.c "")
+    # The fault test needs Linux RVV signal-return semantics. QEMU linux-user
+    # 10.2.1 replays completed vector lanes even in the native control.
+    tobuild(linux.riscv64-rvv-signal linux/riscv64-rvv-signal.c)
+    link_with_pthread(linux.riscv64-rvv-signal)
+    # Keep the scalar setup on RV64GC. The test assembly enables RVV locally.
+    target_compile_options(linux.riscv64-rvv-signal PRIVATE -march=rv64gc)
+    torunonly_native(code_api|linux.riscv64-rvv-signal.native linux.riscv64-rvv-signal
+      "" linux/riscv64-rvv-signal.c "")
+    add_library(client.riscv64-rvv-signal.dll SHARED linux/riscv64-rvv-signal.dll.c)
+    setup_test_client_dll_basics(client.riscv64-rvv-signal.dll)
+    torunonly_ci(client.riscv64-rvv-signal linux.riscv64-rvv-signal
+      client.riscv64-rvv-signal.dll linux/riscv64-rvv-signal.c "" "" "--client")
+    set(client.riscv64-rvv-signal.queued_expectbase riscv64-rvv-signal-queued)
+    torunonly_ci(client.riscv64-rvv-signal.queued linux.riscv64-rvv-signal
+      client.riscv64-rvv-signal.dll linux/riscv64-rvv-signal.c "queued"
+      "-nolink -disable_traces -opt_cleancall 0" "--queued")
   endif ()
   tobuild(linux.zero-length-mem-ranges linux/zero-length-mem-ranges.c)
   tobuild(linux.signal0000 linux/signal0000.c)

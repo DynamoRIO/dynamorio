@@ -465,6 +465,10 @@ void
 set_fcache_target(dcontext_t *dcontext, cache_pc value);
 void
 copy_mcontext(priv_mcontext_t *src, priv_mcontext_t *dst);
+#ifdef RISCV64
+bool
+riscv64_client_mcontext_valid(const dr_mcontext_t *dmc);
+#endif
 bool
 dr_mcontext_to_priv_mcontext(priv_mcontext_t *dst, dr_mcontext_t *src);
 bool

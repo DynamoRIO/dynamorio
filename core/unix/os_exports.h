@@ -534,6 +534,7 @@ is_currently_on_sigaltstack(dcontext_t *dcontext);
 typedef struct _sig_full_cxt_t {
     sigcontext_t *sc;
     void *fp_simd_state;
+    IF_RISCV64(bool app_sigreturn;)
 } sig_full_cxt_t;
 
 typedef sig_full_cxt_t os_cxt_ptr_t;

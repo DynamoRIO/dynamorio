@@ -106,9 +106,6 @@
 #ifndef SA_ONESHOT
 #    define SA_ONESHOT SA_RESETHAND
 #endif
-#ifndef SS_AUTODISARM
-#    define SS_AUTODISARM (1U << 31)
-#endif
 #ifndef SS_FLAG_BITS
 #    define SS_FLAG_BITS SS_AUTODISARM
 #endif
@@ -715,7 +712,8 @@ signal_thread_init(dcontext_t *dcontext, void *os_data)
      * avoid that by limiting the # of pending alarm signals (PR 596768).
      */
     info->sigheap = special_heap_init_aligned(
-        pend_unit_size, IF_X86_ELSE(AVX_ALIGNMENT, 0),
+        pend_unit_size,
+        IF_X86_ELSE(AVX_ALIGNMENT, IF_RISCV64_ELSE(__alignof__(sigpending_t), 0)),
         false /* cannot have any locking */, false /* -x */, true /* persistent */,
         pend_unit_size * DYNAMO_OPTION(max_pending_signals));
 
@@ -2824,6 +2822,7 @@ sig_full_initialize(sig_full_cxt_t *sc_full, kernel_ucontext_t *ucxt)
         &ucxt->IF_MACOS64_ELSE(uc_mcontext64->__ns, uc_mcontext.__reserved);
 #elif defined(RISCV64)
     sc_full->fp_simd_state = &ucxt->uc_mcontext.sc_fpregs;
+    sc_full->app_sigreturn = false;
 #else
     ASSERT_NOT_IMPLEMENTED(false);
 #endif
@@ -2896,7 +2895,7 @@ sigcontext_to_mcontext(priv_mcontext_t *mc, sig_full_cxt_t *sc_full,
     if (TESTANY(DR_MC_CONTROL, flags)) {
         mc->pc = (void *)sc->SC_FIELD(sc_regs.pc);
         mc->sp = sc->SC_FIELD(sc_regs.sp);
-        mc->fcsr = sc->SC_FIELD(sc_fpregs.f.fcsr);
+        mc->fcsr = sc->SC_FIELD(sc_fpregs.d.fcsr);
     }
 #elif defined(AARCH64)
     if (TESTANY(DR_MC_INTEGER, flags)) {
@@ -3026,7 +3025,7 @@ mcontext_to_sigcontext(sig_full_cxt_t *sc_full, priv_mcontext_t *mc,
     if (TESTANY(DR_MC_CONTROL, flags)) {
         sc->SC_FIELD(sc_regs.pc) = (ptr_uint_t)mc->pc;
         sc->SC_FIELD(sc_regs.sp) = mc->sp;
-        sc->SC_FIELD(sc_fpregs.f.fcsr) = mc->fcsr;
+        sc->SC_FIELD(sc_fpregs.d.fcsr) = mc->fcsr;
     }
 #elif defined(AARCH64)
     if (TESTANY(DR_MC_INTEGER, flags)) {
@@ -3470,7 +3469,9 @@ static uint
 get_app_frame_size(thread_sig_info_t *info, int sig)
 {
     if (IS_RT_FOR_APP(info, sig))
-        return sizeof(sigframe_rt_t);
+        return IF_RISCV64_ELSE(offsetof(sigframe_rt_t, uc.uc_mcontext) +
+                                   riscv64_fixed_context_size(),
+                               sizeof(sigframe_rt_t));
 #ifdef LINUX
     else
         return sizeof(sigframe_plain_t);
@@ -3522,6 +3523,30 @@ get_sigcontext_from_pending(thread_sig_info_t *info, int sig)
     return get_sigcontext_from_rt_frame(&info->sigpending[sig]->rt_frame);
 }
 
+#ifdef RISCV64
+static size_t
+get_riscv64_signal_frame_extra_size(sigframe_rt_t *frame,
+                                    struct __sc_riscv_v_state **vector_out)
+{
+    size_t extra_size = 0;
+    if (!riscv64_signal_frame_extension(frame, &extra_size, vector_out))
+        report_unhandleable_signal_and_exit(frame->info.si_signo,
+                                            "unsupported RISC-V signal frame");
+    return extra_size;
+}
+#endif
+
+static void
+copy_signal_context(sigcontext_t *dst, sigcontext_t *src, int sig)
+{
+#ifdef RISCV64
+    if (!riscv64_copy_signal_context(dst, src))
+        report_unhandleable_signal_and_exit(sig, "unsupported RISC-V signal frame");
+#else
+    *dst = *src;
+#endif
+}
+
 /* Returns the address on the appropriate signal stack where we should copy
  * the frame.
  * If frame is NULL, assumes signal happened while in DR and has been delayed,
@@ -3537,6 +3562,10 @@ get_sigstack_frame_ptr(dcontext_t *dcontext, thread_sig_info_t *info, int sig,
     sigcontext_t *sc = (frame == NULL) ? get_sigcontext_from_pending(info, sig)
                                        : get_sigcontext_from_rt_frame(frame);
     byte *sp;
+#ifdef RISCV64
+    sigframe_rt_t *source = frame == NULL ? &info->sigpending[sig]->rt_frame : frame;
+    size_t extra_size = get_riscv64_signal_frame_extra_size(source, NULL);
+#endif
 
     if (frame != NULL) {
         /* Signal happened natively or while in the cache: grab interrupted xsp. */
@@ -3549,6 +3578,19 @@ get_sigstack_frame_ptr(dcontext_t *dcontext, thread_sig_info_t *info, int sig,
         LOG(THREAD, LOG_ASYNCH, 3, "get_sigstack_frame_ptr: using app xsp " PFX "\n", sp);
     }
 
+#ifdef RISCV64
+    /* Linux checks nested delivery even when the inner action lacks SA_ONSTACK. */
+    ptr_uint_t low = (ptr_uint_t)info->app_sigstack.ss_sp;
+    size_t frame_size = get_app_frame_size(info, sig) + ALIGN_FORWARD(extra_size, 16);
+    bool on_altstack = APP_HAS_SIGSTACK(info) &&
+        !TESTANY(SS_AUTODISARM, info->app_sigstack.ss_flags) && (ptr_uint_t)sp > low &&
+        (ptr_uint_t)sp - low <= info->app_sigstack.ss_size;
+    /* Linux checks the interrupted SP before switching or aligning stacks.
+     * Defer failure until delivery so the client can still suppress the signal.
+     */
+    if (on_altstack && (ptr_uint_t)sp - low <= frame_size)
+        return NULL;
+#endif
     if (USE_APP_SIGSTACK(info, sig)) {
         /* app has own signal stack which is enabled for this handler */
         LOG(THREAD, LOG_ASYNCH, 3, "get_sigstack_frame_ptr: app has own stack " PFX "\n",
@@ -3579,6 +3621,9 @@ get_sigstack_frame_ptr(dcontext_t *dcontext, thread_sig_info_t *info, int sig,
             IF_LINUX(IF_X86((sc->fpstate == NULL ? 0
                                                  : signal_frame_extra_size(
                                                        true)) +)) 64 /* align + slop */;
+#ifdef RISCV64
+        frame_sz_max += extra_size;
+#endif
         if (sp > (byte *)frame && sp < (byte *)frame + frame_sz_max) {
             sp = (byte *)frame;
             /* We're probably *on* the stack right where we want to put the frame! */
@@ -3613,7 +3658,11 @@ get_sigstack_frame_ptr(dcontext_t *dcontext, thread_sig_info_t *info, int sig,
     }
 
     /* now get frame pointer: need to go down to first field of frame */
+#ifdef RISCV64
+    sp -= frame_size;
+#else
     sp -= get_app_frame_size(info, sig);
+#endif
 #if defined(LINUX) && defined(X86)
     if (frame == NULL) {
         /* XXX i#641: we always include space for full xstate,
@@ -3866,10 +3915,24 @@ memcpy_rt_frame(sigframe_rt_t *frame, byte *dst, bool from_pending)
         return;
     }
 #endif
+#ifdef RISCV64
+    struct __sc_riscv_v_state *vector = NULL;
+    size_t size = offsetof(sigframe_rt_t, uc.uc_mcontext) + riscv64_fixed_context_size() +
+        get_riscv64_signal_frame_extra_size(frame, &vector);
+    ASSERT(dst >= (byte *)frame + size || dst + size <= (byte *)frame);
+    memcpy(dst, frame, size);
+    if (vector != NULL) {
+        size_t offset = (byte *)vector - (byte *)frame;
+        struct __sc_riscv_v_state *new_vector =
+            (struct __sc_riscv_v_state *)(dst + offset);
+        new_vector->v_state.datap = new_vector + 1;
+    }
+#else
     /* Ensure no overlap. */
     ASSERT(dst >= (byte *)(frame + 1) + signal_frame_extra_size(true) ||
            dst + sizeof(sigframe_rt_t) + signal_frame_extra_size(true) <= (byte *)frame);
     memcpy(dst, frame, sizeof(sigframe_rt_t));
+#endif
 }
 
 /* Copies frame to sp.
@@ -3886,6 +3949,15 @@ static void
 copy_frame_to_stack(dcontext_t *dcontext, thread_sig_info_t *info, int sig,
                     sigframe_rt_t *frame, byte *sp, bool from_pending)
 {
+#ifdef RISCV64
+    if (sp == NULL) {
+        /* A nested frame cannot fit on the active altstack. The forced SIGSEGV
+         * would need the same frame space at the same interrupted SP.
+         */
+        os_terminate_via_signal(dcontext, 0 /* no cleanup */, SIGSEGV);
+        ASSERT_NOT_REACHED();
+    }
+#endif
     bool rtframe = IS_RT_FOR_APP(info, sig);
     uint frame_size = get_app_frame_size(info, sig);
 #if defined(LINUX) && defined(X86_32)
@@ -3897,7 +3969,9 @@ copy_frame_to_stack(dcontext_t *dcontext, thread_sig_info_t *info, int sig,
 #if defined(LINUX) && defined(X86)
     sigcontext_t *sc = get_sigcontext_from_rt_frame(frame);
     size += (sc->fpstate == NULL ? 0 : signal_frame_extra_size(true));
-#endif /* LINUX && X86 */
+#elif defined(RISCV64)
+    size += get_riscv64_signal_frame_extra_size(frame, NULL);
+#endif
 
     LOG(THREAD, LOG_ASYNCH, 3, "copy_frame_to_stack: rt=%d, src=" PFX ", sp=" PFX "\n",
         rtframe, frame, sp);
@@ -3914,7 +3988,7 @@ copy_frame_to_stack(dcontext_t *dcontext, thread_sig_info_t *info, int sig,
                                           false /* don't own initexit_lock */,
                                           false /* keep futures */);
     }
-    ASSERT(!rtframe || frame_size == sizeof(*frame));
+    IF_NOT_RISCV64(ASSERT(!rtframe || frame_size == sizeof(*frame)));
     if (dcontext == NULL) {
         /* We have no safe-read mechanism so we do the best we can: blindly copy. */
         if (rtframe)
@@ -4043,6 +4117,7 @@ copy_frame_to_pending(dcontext_t *dcontext, int sig, sigframe_rt_t *frame,
 {
     thread_sig_info_t *info = (thread_sig_info_t *)dcontext->signal_field;
     sigframe_rt_t *dst = &(info->sigpending[sig]->rt_frame);
+    IF_RISCV64(ASSERT(ALIGNED(dst, __alignof__(sigframe_rt_t))));
     memcpy_rt_frame(frame, (byte *)dst, false /*!already pending*/);
 
 #if defined(LINUX) && defined(X86)
@@ -4152,6 +4227,8 @@ transfer_from_sig_handler_to_fcache_return(dcontext_t *dcontext, kernel_ucontext
 #    ifdef AARCH64
     /* X1 needs to be spilled because of br x1 in exit stubs. */
     dcontext->local_state->spill_space.r1 = sc->SC_R1;
+#    elif defined(RISCV64)
+    dcontext->local_state->spill_space.a1 = sc->SC_A1;
 #    endif
 #else
     get_mcontext(dcontext)->MC_RETVAL_REG = sc->SC_RETURN_REG;
@@ -4182,6 +4259,11 @@ send_signal_to_client(dcontext_t *dcontext, int sig, sigframe_rt_t *frame,
     sig_full_cxt_t raw_sc_full;
     sig_full_initialize(&raw_sc_full, uc);
     raw_sc_full.sc = raw_sc;
+#ifdef RISCV64
+    /* The raw snapshot has its own FP and vector records. */
+    if (raw_sc != NULL)
+        raw_sc_full.fp_simd_state = &raw_sc->sc_fpregs;
+#endif
     if (!dr_signal_hook_exists())
         return DR_SIGNAL_DELIVER;
     LOG(THREAD, LOG_ASYNCH, 2, "sending signal to client\n");
@@ -4282,7 +4364,7 @@ handle_client_action_from_cache(dcontext_t *dcontext, int sig, dr_signal_action_
             (action == DR_SIGNAL_SUPPRESS) ? "client suppressing signal"
                                            : "app signal handler is SIG_IGN");
         /* restore original (untranslated) sc */
-        *get_sigcontext_from_rt_frame(our_frame) = *sc_orig;
+        copy_signal_context(get_sigcontext_from_rt_frame(our_frame), sc_orig, sig);
         return false;
     } else if (!blocked && /* no BYPASS for blocked */
                (action == DR_SIGNAL_BYPASS ||
@@ -4295,7 +4377,7 @@ handle_client_action_from_cache(dcontext_t *dcontext, int sig, dr_signal_action_
             /* if we haven't terminated, restore original (untranslated) sc
              * on request.
              */
-            *get_sigcontext_from_rt_frame(our_frame) = *sc_orig;
+            copy_signal_context(get_sigcontext_from_rt_frame(our_frame), sc_orig, sig);
             LOG(THREAD, LOG_ASYNCH, 2, "%s: restored xsp=" PFX ", xip=" PFX "\n",
                 __FUNCTION__, get_sigcontext_from_rt_frame(our_frame)->SC_XSP,
                 get_sigcontext_from_rt_frame(our_frame)->SC_XIP);
@@ -4314,7 +4396,14 @@ send_signal_to_client_and_handle_action(dcontext_t *dcontext, int sig,
                                         bool no_deliver)
 {
     /* Make a copy of sigcontext_t struct before send_signal_to_client() tweaks it. */
+#ifdef RISCV64
+    /* The kernel-transfer source only supplies integer and control state. */
+    sigcontext_t sc_interrupted;
+    sc_interrupted.sc_regs = sc->sc_regs;
+    sc_interrupted.sc_fpregs.d.fcsr = sc->sc_fpregs.d.fcsr;
+#else
     sigcontext_t sc_interrupted = *sc;
+#endif
     dr_signal_action_t action = send_signal_to_client(dcontext, sig, frame, sc_orig,
                                                       access_address, blocked, fragment);
     if (blocked) {
@@ -4840,8 +4929,13 @@ record_pending_signal(dcontext_t *dcontext, int sig, kernel_ucontext_t *ucxt,
     thread_sig_info_t *info = (thread_sig_info_t *)dcontext->signal_field;
     os_thread_data_t *ostd = (os_thread_data_t *)dcontext->os_field;
     sigcontext_t *sc = SIGCXT_FROM_UCXT(ucxt);
-    /* XXX #1615: we need a full ucontext to store pre-xl8 simd values */
-    sigcontext_t sc_orig;
+    struct {
+        sigcontext_t sc;
+#ifdef RISCV64
+        /* Keep the raw vector record independent of the translated app context. */
+        byte extension[RISCV64_SIGNAL_MAX_EXTRA_SIZE];
+#endif
+    } sc_orig;
     byte *pc = (byte *)sc->SC_XIP;
     byte *xsp = (byte *)sc->SC_XSP;
     bool receive_now = false;
@@ -5163,7 +5257,7 @@ record_pending_signal(dcontext_t *dcontext, int sig, kernel_ucontext_t *ucxt,
 
         ASSERT(!at_auto_restart_syscall); /* only used for delayed delivery */
 
-        sc_orig = *sc;
+        copy_signal_context(&sc_orig.sc, sc, sig);
         ASSERT(!forged);
         xl8_success =
             translate_sigcontext(dcontext, ucxt, !can_always_delay[sig], &f, &wrapper);
@@ -5199,7 +5293,7 @@ record_pending_signal(dcontext_t *dcontext, int sig, kernel_ucontext_t *ucxt,
          * we'll copy the context to the app stack and then adjust the
          * original on our stack so we take over.
          */
-        execute_handler_from_cache(dcontext, sig, frame, &sc_orig, f, access_address);
+        execute_handler_from_cache(dcontext, sig, frame, &sc_orig.sc, f, access_address);
 
     } else if (!handled) {
 
@@ -5210,17 +5304,17 @@ record_pending_signal(dcontext_t *dcontext, int sig, kernel_ucontext_t *ucxt,
          */
         if (blocked && !forged && !reroute && !can_always_delay[sig] &&
             safe_is_in_fcache(dcontext, pc, xsp)) {
-            sc_orig = *sc;
+            copy_signal_context(&sc_orig.sc, sc, sig);
             translate_sigcontext(dcontext, ucxt, true /*shouldn't fail*/, &f, &wrapper);
 
             if (!send_signal_to_client_and_handle_action(
-                    dcontext, sig, frame, sc, &sc_orig, access_address, true /*blocked*/,
-                    f, false /*handle deliver*/)) {
+                    dcontext, sig, frame, sc, &sc_orig.sc, access_address,
+                    true /*blocked*/, f, false /*handle deliver*/)) {
                 ostd->processing_signal--;
                 return;
             }
             /* restore original (untranslated) sc */
-            *get_sigcontext_from_rt_frame(frame) = sc_orig;
+            copy_signal_context(get_sigcontext_from_rt_frame(frame), &sc_orig.sc, sig);
         }
 
         /* i#196/PR 453847: avoid infinite loop of signals if try to re-execute */
@@ -5230,14 +5324,14 @@ record_pending_signal(dcontext_t *dcontext, int sig, kernel_ucontext_t *ucxt,
                    default_action[sig] == DEFAULT_TERMINATE_CORE);
             LOG(THREAD, LOG_ASYNCH, 1,
                 "blocked fatal signal %d cannot be delayed: terminating\n", sig);
-            sc_orig = *sc;
+            copy_signal_context(&sc_orig.sc, sc, sig);
             /* If forged we're likely couldbelinking, and we don't need to xl8. */
             if (forged)
                 ASSERT(is_couldbelinking(dcontext));
             else
                 translate_sigcontext(dcontext, ucxt, true /*shouldn't fail*/, NULL, NULL);
             /* the process should be terminated */
-            execute_default_from_cache(dcontext, sig, frame, &sc_orig, forged);
+            execute_default_from_cache(dcontext, sig, frame, &sc_orig.sc, forged);
             ASSERT_NOT_REACHED();
         }
 
@@ -5269,7 +5363,7 @@ record_pending_signal(dcontext_t *dcontext, int sig, kernel_ucontext_t *ucxt,
                     SYSLOG_INTERNAL_WARNING_ONCE("dropping 3rd pending alarm signal");
                 }
             }
-            /* special heap alloc always uses sizeof(sigpending_t) blocks */
+            /* The special heap uses the pending-frame capacity set at thread init. */
             pend = special_heap_alloc(info->sigheap);
             ASSERT(sig > 0 && sig <= MAX_SIGNUM);
             info->num_pending++;
@@ -5689,6 +5783,7 @@ main_signal_handler_C(byte *xsp)
     kernel_siginfo_t *siginfo = frame->pinfo;
     kernel_ucontext_t *ucxt = frame->puc;
 #endif /* !X64 */
+    IF_RISCV64(riscv64_observe_signal_frame(frame));
     sigcontext_t *sc = SIGCXT_FROM_UCXT(ucxt);
     thread_record_t *tr;
 #ifdef DEBUG
@@ -6364,7 +6459,8 @@ execute_handler_from_dispatch(dcontext_t *dcontext, int sig)
             "%s: using sigcontext, not mcontext (syscall restart)\n", __FUNCTION__);
     } else {
         /* copy currently-interrupted-context to frame's context, so we can
-         * abandon the currently-interrupted context.
+         * abandon the currently-interrupted context. On RISC-V, this also
+         * refreshes an RVV record with the application state at delivery.
          */
         mcontext_to_ucontext(uc, mcontext);
     }
@@ -6422,7 +6518,14 @@ execute_handler_from_dispatch(dcontext_t *dcontext, int sig)
         LOG(THREAD, LOG_ASYNCH, 3, "\tset frame's eip to " PFX "\n", sc->SC_XIP);
     }
 
+#ifdef RISCV64
+    /* The kernel-transfer source only supplies integer and control state. */
+    sigcontext_t sc_interrupted;
+    sc_interrupted.sc_regs = sc->sc_regs;
+    sc_interrupted.sc_fpregs.d.fcsr = sc->sc_fpregs.d.fcsr;
+#else
     sigcontext_t sc_interrupted = *sc;
+#endif
     action = send_signal_to_client(dcontext, sig, frame, NULL,
                                    info->sigpending[sig]->access_address,
                                    false /*not blocked*/, NULL);
@@ -7568,7 +7671,13 @@ handle_sigreturn(dcontext_t *dcontext, void *ucxt_param, int style)
 
     ASSERT(!safe_is_in_fcache(dcontext, (app_pc)sc->SC_XIP, (byte *)sc->SC_XSP));
 
+#ifdef RISCV64
+    sig_full_cxt_t sc_full;
+    sig_full_initialize(&sc_full, ucxt);
+    sc_full.app_sigreturn = true;
+#else
     sig_full_cxt_t sc_full = { sc, NULL /*not provided*/ };
+#endif
     get_mcontext(dcontext)->pc = dcontext->next_tag;
     instrument_kernel_xfer(dcontext, DR_XFER_SIGNAL_RETURN, osc_empty, NULL,
                            get_mcontext(dcontext), (app_pc)sc->SC_XIP, sc->SC_XSP,
