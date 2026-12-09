@@ -377,7 +377,8 @@ check_irqs_under_dr(void)
     } while (kernel_query_time_nanos() - start_ns < duration_ns);
 
     /* Verify that explicit IRQ masking/unmasking inside DR is preserved across
-     * fcache_return / fcache_enter transitions.
+     * fcache_return / fcache_enter, which are triggered on the first run as
+     * kernel_irq_save(), kernel_irq_restore(), and their return sites are cached.
      */
     unsigned long irq_flags = kernel_irq_save();
     bool irqs_disabled_after_save = kernel_irqs_disabled();
