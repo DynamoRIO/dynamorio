@@ -219,9 +219,10 @@ add_encodings_to_memrefs(instrlist_t *ilist,
             if (!skip_encoding) {
                 memcpy(pair.memref.instr.encoding, &decode_buf[offset], instr_size);
                 pair.memref.instr.encoding_is_new = true;
-                if (set_raw_bits)
+                if (set_raw_bits) {
                     instr_set_raw_bits(pair.instr, pair.memref.instr.encoding,
                                        instr_size);
+                }
             }
         } else if (pair.memref.marker.type == TRACE_TYPE_MARKER) {
             if (pair.memref.marker.marker_type == TRACE_MARKER_TYPE_BRANCH_TARGET) {
