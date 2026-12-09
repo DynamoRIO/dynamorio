@@ -695,7 +695,8 @@ test_prefetch_instrs(void *drcontext)
     const addr_t BASE_ADDR = 0x80000000;
     // A selection of prefetch operations to test with. For an explanation of what these
     // mean see:
-    // https://developer.arm.com/documentation/ddi0602/2026-03/Base-Instructions/PRFM--register---Prefetch-memory--register--
+    // https://developer.arm.com/documentation/ddi0602/2026-03/Base-Instructions/
+    //      PRFM--register---Prefetch-memory--register--
     const auto pldl1keep = opnd_create_immed_int(0x00, OPSZ_5b);
     const auto plil1strm = opnd_create_immed_int(0x09, OPSZ_5b);
     const auto pstl2keep = opnd_create_immed_int(0x12, OPSZ_5b);
