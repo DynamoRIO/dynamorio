@@ -1,5 +1,5 @@
 /* **********************************************************
- * Copyright (c) 2013-2025 Google, Inc.  All rights reserved.
+ * Copyright (c) 2013-2026 Google, Inc.  All rights reserved.
  * Copyright (c) 2001-2010 VMware, Inc.  All rights reserved.
  * **********************************************************/
 
@@ -104,6 +104,18 @@ dynamo_start(priv_mcontext_t *mc)
     }
 
 #ifdef LINUX_KERNEL
+    /* Mask interrupts before entering DR / switching SP to dstack so an IRQ
+     * cannot enter Linux's vector table while SP is on dstack (CONFIG_VMAP_STACK).
+     * fcache_enter() restores the saved interrupt mask once SP is back on the
+     * kernel stack.
+     */
+#    ifdef AARCH64
+    __asm__ __volatile__("msr daifset, #3" ::: "memory");
+#    elif defined(X86)
+    __asm__ __volatile__("cli" ::: "memory");
+#    else
+#        error "Unsupported architecture"
+#    endif
     /* In kernel mode DR "threads" correspond to CPUs rather than OS threads, so each
      * CPU enters DR independently instead of one thread taking over others via
      * dynamorio_take_over_threads().

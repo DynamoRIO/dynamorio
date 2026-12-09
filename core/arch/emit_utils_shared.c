@@ -2655,16 +2655,34 @@ append_fcache_return_common(dcontext_t *dcontext, generated_code_t *code,
      * so if our hook suspends all other threads to protect vs cross-thread
      * attacks, the dstack is not perfectly protected.
      */
-#ifdef AARCH64
+#if defined(X86) && defined(LINUX_KERNEL)
+    /* Save kernel RFLAGS (including IF) and clear IF/DF while RSP is still on
+     * the kernel stack, so an IRQ cannot fire after switching to dstack.
+     */
+    append_save_clear_xflags(dcontext, ilist, absolute);
+    APP(ilist, RESTORE_FROM_DC(dcontext, REG_XSP, DSTACK_OFFSET));
+#elif defined(AARCH64)
+#    ifdef LINUX_KERNEL
+    /* Save the kernel's DAIF and mask IRQ/FIQ before switching SP to dstack so an
+     * interrupt cannot hit Linux's native vector table while SP is on dstack.
+     */
+    APP(ilist,
+        INSTR_CREATE_mrs(dcontext, opnd_create_reg(DR_REG_X1),
+                         opnd_create_reg(DR_REG_DAIF)));
+    APP(ilist, SAVE_TO_DC(dcontext, DR_REG_W1, DAIF_OFFSET));
+    APP(ilist,
+        INSTR_CREATE_msr(dcontext, opnd_create_reg(DR_REG_DAIFSET),
+                         OPND_CREATE_INT8(0x3)));
+#    endif
     APP(ilist, RESTORE_FROM_DC(dcontext, DR_REG_X1, DSTACK_OFFSET));
     APP(ilist,
         XINST_CREATE_move(dcontext, opnd_create_reg(DR_REG_SP),
                           opnd_create_reg(DR_REG_X1)));
+    append_save_clear_xflags(dcontext, ilist, absolute);
 #else
     APP(ilist, RESTORE_FROM_DC(dcontext, REG_XSP, DSTACK_OFFSET));
-#endif
-
     append_save_clear_xflags(dcontext, ilist, absolute);
+#endif
     /* Please note that append_save_simd_reg may change the flags. Therefore, the
      * order matters.
      */
@@ -5012,6 +5030,29 @@ emit_fcache_enter_gonative(dcontext_t *dcontext, generated_code_t *code, byte *p
     append_restore_xflags(dcontext, &ilist, absolute);
     append_restore_gpr(dcontext, &ilist, absolute);
 
+#    ifdef AARCH64
+    /* For AArch64, we can't jump through memory like on x86, or write
+     * to the PC like on ARM.  For now assume we're at an ABI call
+     * boundary (true for dr_app_stop) and we clobber a caller-saved
+     * register (x12, or x13 if x12 is stolen).  Loading the target PC
+     * directly into the scratch register avoids touching the stack,
+     * which is especially important in LINUX_KERNEL where
+     * append_restore_gpr() may have already re-enabled IRQs via DAIF.
+     * XXX: The only clean transfer method we have is SYS_rt_sigreturn,
+     * which we do use to send other threads native on detach.
+     * To support externally-triggered detach at non-clean points in the future
+     * we could try changing the callers to invoke thread_set_self_mcontext()
+     * instead of coming here (and also finish implementing that for A64).
+     */
+    reg_id_t scratch = (dr_reg_stolen == DR_REG_X12) ? DR_REG_X13 : DR_REG_X12;
+    APP(&ilist,
+        instr_create_restore_from_tls(dcontext, scratch, FCACHE_ENTER_TARGET_SLOT));
+    /* restore stolen reg */
+    APP(&ilist,
+        instr_create_restore_from_tls(dcontext, dr_reg_stolen, TLS_REG_STOLEN_SLOT));
+    /* go to stored target PC */
+    APP(&ilist, INSTR_CREATE_br(dcontext, opnd_create_reg(scratch)));
+#    else
     /* We need to restore the stolen reg, but we have no scratch registers.
      * We are forced to use the stack here.  We assume a go-native point is
      * a clean ABI point where the stack is valid and there is no app state
@@ -5022,7 +5063,7 @@ emit_fcache_enter_gonative(dcontext_t *dcontext, generated_code_t *code, byte *p
         XINST_CREATE_store(dcontext, OPND_CREATE_MEMPTR(DR_REG_SP, -XSP_SZ),
                            opnd_create_reg(DR_REG_R0)));
     /* Load target PC from FCACHE_ENTER_TARGET_SLOT, stored by
-     * by append_setup_fcache_target.
+     * append_setup_fcache_target.
      */
     APP(&ilist,
         instr_create_restore_from_tls(dcontext, DR_REG_R0, FCACHE_ENTER_TARGET_SLOT));
@@ -5038,22 +5079,6 @@ emit_fcache_enter_gonative(dcontext_t *dcontext, generated_code_t *code, byte *p
     APP(&ilist,
         instr_create_restore_from_tls(dcontext, dr_reg_stolen, TLS_REG_STOLEN_SLOT));
     /* go to stored target PC */
-#    ifdef AARCH64
-    /* For AArch64, we can't jump through memory like on x86, or write
-     * to the PC like on ARM.  For now assume we're at an ABI call
-     * boundary (true for dr_app_stop) and we clobber the caller-saved
-     * register r12.
-     * XXX: The only clean transfer method we have is SYS_rt_sigreturn,
-     * which we do use to send other threads native on detach.
-     * To support externally-triggered detach at non-clean points in the future
-     * we could try changing the callers to invoke thread_set_self_mcontext()
-     * instead of coming here (and also finish implementing that for A64).
-     */
-    APP(&ilist,
-        XINST_CREATE_load(dcontext, opnd_create_reg(DR_REG_R12),
-                          OPND_CREATE_MEMPTR(DR_REG_SP, -2 * XSP_SZ)));
-    APP(&ilist, INSTR_CREATE_br(dcontext, opnd_create_reg(DR_REG_R12)));
-#    else
     APP(&ilist,
         INSTR_CREATE_ldr(dcontext, opnd_create_reg(DR_REG_PC),
                          OPND_CREATE_MEMPTR(DR_REG_SP, -2 * XSP_SZ)));

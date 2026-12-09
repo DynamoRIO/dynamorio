@@ -1280,10 +1280,17 @@ append_call_exit_dr_hook(dcontext_t *dcontext, instrlist_t *ilist, bool absolute
 void
 append_restore_xflags(dcontext_t *dcontext, instrlist_t *ilist, bool absolute)
 {
+#ifdef LINUX_KERNEL
+    /* Deferred to append_restore_gpr() after RSP is back on the kernel stack,
+     * so popf cannot enable RFLAGS.IF while RSP still points to dstack.
+     */
+    return;
+#else
     APP(ilist, RESTORE_FROM_DC(dcontext, SCRATCH_REG0, XFLAGS_OFFSET));
     APP(ilist, INSTR_CREATE_push(dcontext, opnd_create_reg(SCRATCH_REG0)));
     /* restore eflags temporarily using dstack */
     APP(ilist, INSTR_CREATE_RAW_popf(dcontext));
+#endif
 }
 
 /* append instructions to restore extension registers like xmm
@@ -1427,6 +1434,15 @@ append_restore_gpr(dcontext_t *dcontext, instrlist_t *ilist, bool absolute)
         APP(ilist, RESTORE_FROM_DC(dcontext, REG_XDI, XDI_OFFSET));
     APP(ilist, RESTORE_FROM_DC(dcontext, REG_XBP, XBP_OFFSET));
     APP(ilist, RESTORE_FROM_DC(dcontext, REG_XSP, XSP_OFFSET));
+#ifdef LINUX_KERNEL
+    /* RSP is now on the kernel stack with RFLAGS.IF still 0. Push saved RFLAGS
+     * before clobbering REG_DCXT, restore REG_DCXT, then popf to restore all
+     * flags (including IF) right before jmp *%gs:FCACHE_ENTER_TARGET_SLOT.
+     */
+    APP(ilist,
+        INSTR_CREATE_push(dcontext,
+                          OPND_DC_FIELD(absolute, dcontext, OPSZ_PTR, XFLAGS_OFFSET)));
+#endif
     /* must restore esi last */
     if (!absolute) {
         if (TESTANY(SELFPROT_DCONTEXT, dynamo_options.protect_mask))
@@ -1434,6 +1450,9 @@ append_restore_gpr(dcontext_t *dcontext, instrlist_t *ilist, bool absolute)
         else
             APP(ilist, RESTORE_FROM_DC(dcontext, REG_XDI, XDI_OFFSET));
     }
+#ifdef LINUX_KERNEL
+    APP(ilist, INSTR_CREATE_RAW_popf(dcontext));
+#endif
 }
 
 /* helper functions for append_fcache_return_common */
@@ -1638,7 +1657,7 @@ append_save_simd_reg(dcontext_t *dcontext, instrlist_t *ilist, bool absolute)
  *  SAVE_TO_UPCONTEXT %xbx,xflags_OFFSET # save eflags value
  *
  *  # clear eflags now to avoid app's eflags messing up our ENTER_DR_HOOK
- *  # XXX: this won't work at CPL0 if we ever run there!
+ *  # (and at CPL0 in LINUX_KERNEL, to clear RFLAGS.IF before switching to dstack)
  *  push  0
  *  popf
  */
@@ -1655,8 +1674,10 @@ append_save_clear_xflags(dcontext_t *dcontext, instrlist_t *ilist, bool absolute
 #endif /* X86/ARM */
     APP(ilist, SAVE_TO_DC(dcontext, reg, XFLAGS_OFFSET));
 
-    /* clear eflags now to avoid app's eflags (namely an app std)
-     * messing up our ENTER_DR_HOOK
+    /* Clear eflags now to avoid app's eflags (namely an app std) messing up our
+     * ENTER_DR_HOOK.  In LINUX_KERNEL (CPL0), append_fcache_return_common() also
+     * relies on this popf clearing RFLAGS.IF (as well as DF/AC/TF) before switching
+     * RSP to dstack, so do not replace it with a bare cld.
      */
 #ifdef X86
     /* on x64 a push immed is sign-extended to 64-bit */

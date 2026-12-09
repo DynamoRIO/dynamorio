@@ -144,6 +144,9 @@ mixed_mode_enabled(void)
 #    define R14_OFFSET ((MC_OFFS) + (offsetof(priv_mcontext_t, r14)))
 #    define PC_OFFSET ((MC_OFFS) + (offsetof(priv_mcontext_t, pc)))
 #    define XFLAGS_OFFSET ((MC_OFFS) + (offsetof(priv_mcontext_t, xflags)))
+#    if defined(AARCH64) && defined(LINUX_KERNEL)
+#        define DAIF_OFFSET ((MC_OFFS) + (offsetof(priv_mcontext_t, daif)))
+#    endif
 #    define SCRATCH_REG0 DR_REG_R0
 #    define SCRATCH_REG1 DR_REG_R1
 #    define SCRATCH_REG2 DR_REG_R2
