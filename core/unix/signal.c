@@ -3468,13 +3468,13 @@ sig_has_restorer(thread_sig_info_t *info, int sig)
 static uint
 get_app_frame_size(thread_sig_info_t *info, int sig)
 {
-    if (IS_RT_FOR_APP(info, sig))
+    if (IS_RT_FOR_APP(info, sig)) {
         return IF_RISCV64_ELSE(offsetof(sigframe_rt_t, uc.uc_mcontext) +
                                    riscv64_fixed_context_size(),
                                sizeof(sigframe_rt_t));
+    }
 #ifdef LINUX
-    else
-        return sizeof(sigframe_plain_t);
+    return sizeof(sigframe_plain_t);
 #endif
 }
 
@@ -3529,9 +3529,10 @@ get_riscv64_signal_frame_extra_size(sigframe_rt_t *frame,
                                     struct __sc_riscv_v_state **vector_out)
 {
     size_t extra_size = 0;
-    if (!riscv64_signal_frame_extension(frame, &extra_size, vector_out))
+    if (!riscv64_signal_frame_extension(frame, &extra_size, vector_out)) {
         report_unhandleable_signal_and_exit(frame->info.si_signo,
                                             "unsupported RISC-V signal frame");
+    }
     return extra_size;
 }
 #endif
