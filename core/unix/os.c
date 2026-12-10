@@ -9871,23 +9871,19 @@ exit_post_system_call:
  * (dynamorio_so_start and dynamorio_so_end) to help mitigate
  * edge cases in detecting DR's library bounds. They are optional.
  *
- * If not specified, the variables' location will default to
- * weak_dynamorio_so_bounds_filler and they will not be used.
+ * If not specified, their addresses will be NULL and they will not be used.
  * Note that referencing the value of these symbols will crash:
  * always use the address only.
  */
-extern int dynamorio_so_start WEAK
-    __attribute__((alias("weak_dynamorio_so_bounds_filler")));
-extern int dynamorio_so_end WEAK
-    __attribute__((alias("weak_dynamorio_so_bounds_filler")));
-static int weak_dynamorio_so_bounds_filler;
+extern char dynamorio_so_start[] WEAK;
+extern char dynamorio_so_end[] WEAK;
 
 #    else  /* !STATIC_LIBRARY */
-/* For non-static linux we always get our bounds from linker-provided symbols.
- * Note that referencing the value of these symbols will crash: always use the
- * address only.
+/* PR 361594: for non-static linux we always get our bounds from linker-provided
+ * symbols.  Note that referencing the value of these symbols will crash: always
+ * use the address only.
  */
-extern int dynamorio_so_start, dynamorio_so_end;
+extern char dynamorio_so_start[], dynamorio_so_end[];
 #    endif /* STATIC_LIBRARY */
 #endif     /* LINUX */
 
@@ -9922,12 +9918,11 @@ get_dynamo_library_bounds(void)
      * know our "library name" since we are in the app. When we have both we
      * don't need to do a memquery.
      */
-    if (&dynamorio_so_start != &weak_dynamorio_so_bounds_filler &&
-        &dynamorio_so_end != &weak_dynamorio_so_bounds_filler) {
+    if (dynamorio_so_start != NULL && dynamorio_so_end != NULL) {
 
         do_memquery = false;
-        dynamo_dll_start = (app_pc)&dynamorio_so_start;
-        dynamo_dll_end = (app_pc)ALIGN_FORWARD(&dynamorio_so_end, PAGE_SIZE);
+        dynamo_dll_start = (app_pc)dynamorio_so_start;
+        dynamo_dll_end = (app_pc)ALIGN_FORWARD(dynamorio_so_end, PAGE_SIZE);
         LOG(GLOBAL, LOG_VMAREAS, 2,
             "Using dynamorio_so_start and dynamorio_so_end for library bounds"
             "\n");
@@ -9951,13 +9946,8 @@ get_dynamo_library_bounds(void)
     }
 #else /* !STATIC_LIBRARY */
 #    ifdef LINUX
-    /* PR 361594: we get our bounds from linker-provided symbols.
-     * Note that referencing the value of these symbols will crash:
-     * always use the address only.
-     */
-    extern int dynamorio_so_start, dynamorio_so_end;
-    dynamo_dll_start = (app_pc)&dynamorio_so_start;
-    dynamo_dll_end = (app_pc)ALIGN_FORWARD(&dynamorio_so_end, PAGE_SIZE);
+    dynamo_dll_start = (app_pc)dynamorio_so_start;
+    dynamo_dll_end = (app_pc)ALIGN_FORWARD(dynamorio_so_end, PAGE_SIZE);
 #    elif defined(MACOS)
     dynamo_dll_start = module_dynamorio_lib_base();
 #    endif

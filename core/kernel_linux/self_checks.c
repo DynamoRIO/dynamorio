@@ -237,19 +237,13 @@ check_run_under_dr(void)
     }
 
     CHECK(!dr_app_running_under_dynamorio());
-    /* XXX i#8317: Mask IRQs while running under DR until DR installs its own
-     * interrupt/exception handlers (IDT / VBAR_EL1) and masks IRQs on dstack.
-     * Otherwise an IRQ arriving while DR is on dstack enters Linux's native
-     * vector table; on AArch64 with CONFIG_VMAP_STACK, kernel_ventry tests bit
-     * THREAD_SHIFT of sp and panics in __bad_stack.
-     */
-    unsigned long flags = kernel_irq_save();
+    CHECK(!kernel_irqs_disabled());
     dr_app_start();
     bool under_dr = dr_app_running_under_dynamorio();
     kernel_sort(under_dr_array, count, sizeof(under_dr_array[0]), cmp_uint);
     dr_app_stop();
-    kernel_irq_restore(flags);
     CHECK(!dr_app_running_under_dynamorio());
+    CHECK(!kernel_irqs_disabled());
     CHECK(under_dr);
 
     for (size_t i = 0; i < count; i++) {
@@ -260,9 +254,9 @@ check_run_under_dr(void)
 }
 
 /* A system call for check_syscalls_under_dr() to run.  Its handler is called directly
- * with IRQs masked, without the kernel's system call entry and exit paths, so the
- * system call must neither sleep nor access user memory.  It must also change no state
- * with these arguments: the handler runs twice, in the calling process's context.
+ * with preemption disabled, without the kernel's system call entry and exit paths, so
+ * the system call must neither sleep nor access user memory.  It must also change no
+ * state with these arguments: the handler runs twice, in the calling process's context.
  */
 typedef struct {
     const char *name;
@@ -288,17 +282,14 @@ check_syscall_under_dr(const syscall_check_t *syscall)
         kernel_init_syscall_regs(syscall->args[0], syscall->args[1], syscall->args[2]);
 
     CHECK(!dr_app_running_under_dynamorio());
-    /* XXX i#8317: Mask IRQs while running under DR; see check_run_under_dr().  The
-     * native call runs with IRQs masked too, so that both calls run in the same context.
-     */
-    unsigned long flags = kernel_irq_save();
+    CHECK(!kernel_irqs_disabled());
     long native_result = handler(regs);
     dr_app_start();
     bool under_dr = dr_app_running_under_dynamorio();
     long under_dr_result = handler(regs);
     dr_app_stop();
-    kernel_irq_restore(flags);
     CHECK(!dr_app_running_under_dynamorio());
+    CHECK(!kernel_irqs_disabled());
     CHECK(under_dr);
 
     if (under_dr_result != native_result) {
@@ -351,6 +342,63 @@ check_syscalls_under_dr(void)
     return SELF_CHECK_PASS;
 }
 
+/* Verifies that hardware interrupts can fire and return cleanly while executing kernel
+ * code in DR's code cache, and that kernel interrupt-masking changes inside DR are
+ * preserved across code-cache exits and re-entries.
+ */
+static self_check_result_t
+check_irqs_under_dr(void)
+{
+    enum { count = 64 };
+    /* Spin long enough for multiple local timer ticks (1-10 ms each) to arrive while
+     * executing in DR's code cache.
+     */
+    const unsigned long long duration_ns = 100ULL * 1000 * 1000;
+    uint array[count];
+
+    CHECK(!dr_app_running_under_dynamorio());
+    CHECK(!kernel_irqs_disabled());
+
+    unsigned long long start_ns = kernel_query_time_nanos();
+
+    dr_app_start();
+    bool under_dr = dr_app_running_under_dynamorio();
+    bool irqs_enabled_in_cache = !kernel_irqs_disabled();
+
+    /* Keep executing vmlinux code (with indirect comparator calls) across multiple
+     * timer ticks so interrupts are delivered while in the code cache and do not
+     * corrupt kernel registers or stack state.
+     */
+    do {
+        for (size_t i = 0; i < count; i++) {
+            array[i] = (uint)(count - i);
+        }
+        kernel_sort(array, count, sizeof(array[0]), cmp_uint);
+    } while (kernel_query_time_nanos() - start_ns < duration_ns);
+
+    /* Verify that explicit IRQ masking/unmasking inside DR is preserved across
+     * fcache_return / fcache_enter, which are triggered on the first run as
+     * kernel_irq_save(), kernel_irq_restore(), and their return sites are cached.
+     */
+    unsigned long irq_flags = kernel_irq_save();
+    bool irqs_disabled_after_save = kernel_irqs_disabled();
+    kernel_irq_restore(irq_flags);
+    bool irqs_enabled_after_restore = !kernel_irqs_disabled();
+    dr_app_stop();
+
+    CHECK(!dr_app_running_under_dynamorio());
+    CHECK(!kernel_irqs_disabled());
+    CHECK(under_dr);
+    CHECK(irqs_enabled_in_cache);
+    CHECK(irqs_disabled_after_save);
+    CHECK(irqs_enabled_after_restore);
+    for (size_t i = 1; i < count; i++) {
+        CHECK(array[i - 1] <= array[i]);
+    }
+
+    return SELF_CHECK_PASS;
+}
+
 static const self_check_t self_checks[] = {
     { "tls_segment_mapping", check_tls_segment_mapping },
     { "safe_read", check_safe_read },
@@ -358,6 +406,7 @@ static const self_check_t self_checks[] = {
     { "memory_query", check_memory_query },
     { "run_under_dr", check_run_under_dr },
     { "syscalls_under_dr", check_syscalls_under_dr },
+    { "irqs_under_dr", check_irqs_under_dr },
 };
 
 int
