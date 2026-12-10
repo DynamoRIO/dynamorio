@@ -644,8 +644,8 @@ ir_utils_t::instr_to_instr_type(instr_t *instr, bool repstr_expanded)
 }
 
 std::string
-virtual2physical_repeater_t::process_record(const trace_entry_t &record,
-                                            std::vector<trace_entry_t> &toadd)
+virtual2physical_repeater_t::process_record(
+    const trace_entry_t &record, std::vector<trace_entry_t> &translations_to_add)
 {
     // First, update our permanent information.
     if (record.type == TRACE_TYPE_MARKER) {
@@ -697,13 +697,13 @@ virtual2physical_repeater_t::process_record(const trace_entry_t &record,
         phys.size = TRACE_MARKER_TYPE_PHYSICAL_ADDRESS;
         phys.addr = static_cast<addr_t>(it->second + page_offs);
     }
-    toadd.push_back(phys);
+    translations_to_add.push_back(phys);
     if (it->second != NO_PHYS_SENTINEL) {
         trace_entry_t virt;
         virt.type = TRACE_TYPE_MARKER;
         virt.size = TRACE_MARKER_TYPE_VIRTUAL_ADDRESS;
         virt.addr = static_cast<addr_t>(address);
-        toadd.push_back(virt);
+        translations_to_add.push_back(virt);
     }
     return "";
 }

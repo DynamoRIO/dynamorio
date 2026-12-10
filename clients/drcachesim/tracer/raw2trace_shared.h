@@ -534,13 +534,14 @@ public:
     virtual2physical_repeater_t() = default;
 
     // If no error, returns an empty string with entries to insert *before* "record"
-    // appended to "toadd" (will only append to "toadd" after start_repeating() has been
-    // called).
+    // appended to "translations_to_add" (will only append to "translations_to_add"
+    // after start_repeating() has been called).
     // Must be passed the TRACE_MARKER_TYPE_PAGE_SIZE record in addition to all
     // TRACE_MARKER_TYPE_VIRTUAL_ADDRESS, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS*,
     // and address-carrying records.
     std::string
-    process_record(const trace_entry_t &record, std::vector<trace_entry_t> &toadd);
+    process_record(const trace_entry_t &record,
+                   std::vector<trace_entry_t> &translations_to_add);
 
     // Commences repeating by adding markers before address-containing records.
     void

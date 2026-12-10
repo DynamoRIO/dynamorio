@@ -1181,6 +1181,22 @@ private:
     get_next_buffer_timestamp(raw2trace_thread_data_t *tdata, const trace_entry_t *start,
                               const trace_entry_t *end);
 
+    // Resolves the physical mapping for vaddr (searching [start, end) or reading
+    // ahead via get_next_buffer_timestamp() when vaddr's page misses in
+    // tdata->current_page_table) and appends PHYSICAL_ADDRESS / VIRTUAL_ADDRESS
+    // (or PHYSICAL_ADDRESS_NOT_AVAILABLE) markers to translations_to_add when needed.
+    void
+    add_translation_marker_for_addr(raw2trace_thread_data_t *tdata, addr_t vaddr,
+                                    const trace_entry_t *start, const trace_entry_t *end,
+                                    std::vector<trace_entry_t> &translations_to_add);
+
+    // Injects virtual-to-physical translation markers from v2p_tracefs_events_
+    // before address-carrying instruction and memory-reference entries in
+    // [start, end) and writes the resulting stream to tdata->out_file.
+    bool
+    write_with_v2p_markers(raw2trace_thread_data_t *tdata, const trace_entry_t *start,
+                           const trace_entry_t *end);
+
     // Writes encoding entries for pc..pc+instr_length to buf.
     bool
     append_encoding(raw2trace_thread_data_t *tdata, app_pc pc, size_t instr_length,
