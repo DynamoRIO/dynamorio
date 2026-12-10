@@ -1298,6 +1298,10 @@ if (BUILD_TESTS)
         ${asm_source}
         # This test includes related unit tests for classes used for trace opts.
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/reg_id_set_unit_tests.cpp")
+      if (proc_supports_sve)
+        append_property_string(TARGET tool.drcacheoff.burst_traceopts
+          COMPILE_FLAGS "${CFLAGS_SVE}")
+      endif ()
       configure_DynamoRIO_static(tool.drcacheoff.burst_traceopts)
       if ("${CMAKE_GENERATOR}" MATCHES "Visual Studio")
         add_dependencies(tool.drcacheoff.burst_traceopts ${gen_asm_tgt})

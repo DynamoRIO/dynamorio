@@ -729,13 +729,7 @@ offline_instru_t::insert_save_addr(void *drcontext, instrlist_t *ilist, instr_t 
          * store the base reg directly and add the disp during post-processing.
          */
         reg_addr = opnd_get_base(ref);
-        if (opnd_get_base(ref) == reg_ptr ||
-            opnd_get_base(ref) == dr_get_stolen_reg()
-#ifdef AARCH64
-            /* On AArch64 we cannot directly store SP to memory. */
-            || opnd_get_base(ref) == DR_REG_SP
-#endif
-        ) {
+        if (!can_store_base_reg_as_is(reg_addr, reg_ptr)) {
             /* Here we do need a scratch reg, and raw2trace can't identify these cases:
              * so we set disp to 0 (since raw2trace will add it on) and use the
              * regular path below.
@@ -931,6 +925,20 @@ offline_instru_t::instrument_rseq_entry(void *drcontext, instrlist_t *ilist,
     return adjust;
 }
 
+bool
+offline_instru_t::can_store_base_reg_as_is(reg_id_t reg_base, reg_id_t reg_ptr)
+{
+    if (reg_base == reg_ptr ||
+        reg_base == dr_get_stolen_reg()
+#ifdef AARCH64
+        /* On AArch64 we cannot directly store SP to memory. */
+        || reg_base == DR_REG_SP
+#endif
+    )
+        return false;
+    return true;
+}
+
 int
 offline_instru_t::instrument_gather_base(void *drcontext, instrlist_t *ilist,
                                          instr_t *where, reg_id_t reg_ptr, int adjust,
@@ -941,9 +949,28 @@ offline_instru_t::instrument_gather_base(void *drcontext, instrlist_t *ilist,
     drreg_status_t res =
         drreg_reserve_register(drcontext, ilist, where, reg_vector_, &reg_addr);
     DR_ASSERT(res == DRREG_SUCCESS); // Can't recover.
-    bool reg_ptr_used_unused;
-    insert_obtain_addr(drcontext, ilist, where, reg_addr, reg_ptr, ref,
-                       &reg_ptr_used_unused);
+    bool have_addr = false;
+    // This is only used for live tracing with the latest offline version.
+    if (opnd_disp_is_elidable(ref, OFFLINE_FILE_VERSION)) {
+        // Optimization: to avoid needing a scratch reg to lea into, we simply
+        // store the base reg directly and add the disp during post-processing.
+        if (!can_store_base_reg_as_is(opnd_get_base(ref), reg_ptr)) {
+            // Here we do need a scratch reg, and raw2trace can't identify these cases:
+            // so we set disp to 0 (since raw2trace will add it on) and use the
+            // regular path below.
+            opnd_set_disp(&ref, 0);
+        } else {
+            have_addr = true;
+            MINSERT(ilist, where,
+                    XINST_CREATE_move(drcontext, opnd_create_reg(reg_addr),
+                                      opnd_create_reg(opnd_get_base(ref))));
+        }
+    }
+    if (!have_addr) {
+        bool reg_ptr_used_unused;
+        insert_obtain_addr(drcontext, ilist, where, reg_addr, reg_ptr, ref,
+                           &reg_ptr_used_unused);
+    }
     // Now set the top bits (we don't care if we lose top bits of non-canonical addrs).
     // TODO i#7914: Store a different sentinel in valueB when the top bits
     // in canonical form should be 1's.

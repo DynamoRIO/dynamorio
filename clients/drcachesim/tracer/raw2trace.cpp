@@ -2912,6 +2912,9 @@ raw2trace_t::append_memref(raw2trace_thread_data_t *tdata,
         reg_vals[base] = buf->addr;
     }
     if (!TESTANY(OFFLINE_FILE_TYPE_NO_OPTIMIZATIONS, get_file_type(tdata)) &&
+        // Scatter/gather expansion uses scalar memrefs that aren't elidable
+        // (we only elide the base marker for masked elements).
+        !instr->is_scatter_or_gather() &&
         tdata->instru_offline.opnd_disp_is_elidable(memref.opnd, version)) {
         // We stored only the base reg, as an optimization.
         buf->addr += opnd_get_disp(memref.opnd);

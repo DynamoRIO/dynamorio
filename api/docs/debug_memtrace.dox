@@ -79,6 +79,7 @@ Cheat sheet:
 - c212* is the page size
 - c200* is kernel event; c201* is kernel xfer
 - c3* is a meminfo
+- c5* is a scatter/gather base
 
 ## Viewing post-processed files
 

@@ -62,6 +62,8 @@ void
 test_stack_elision();
 void
 test_arith_immed_elision();
+void
+test_scatter_gather();
 };
 
 namespace dynamorio {
@@ -162,6 +164,7 @@ do_some_work()
     test_arrays();
     test_stack_elision();
     test_arith_immed_elision();
+    test_scatter_gather();
 }
 
 static std::string
@@ -255,7 +258,11 @@ test_main(int argc, const char *argv[])
     // The count here is so high because it elides stack accesses in the code
     // run before and after the asm code: the asm itself is more like 25 elisions
     // (and this total count was just 19 for AArch64 before stack elision was added).
+#    ifdef __ARM_FEATURE_SVE
+    assert(elided_count_opt > 170);
+#    else
     assert(elided_count_opt > 150);
+#    endif
 
     // Now compare the two traces using external iterators and a custom tool.
     void *dr_context = dr_standalone_init();
@@ -625,6 +632,32 @@ arith_newblock:
         ldr      x1, [x0, #16]
         add      x0, x0, #8
         ldr      x1, [x0, #16]
+        ret
+# else
+#  error NYI
+# endif
+        END_FUNC(FUNCNAME)
+#undef FUNCNAME
+
+    #define FUNCNAME test_scatter_gather
+        DECLARE_FUNC(FUNCNAME)
+GLOBAL_LABEL(FUNCNAME:)
+        // For now we only test aarch64, targeting i#8228.
+# if defined(X86)
+        ret
+# elif defined(ARM)
+        bx       lr
+# elif defined(AARCH64)
+#  ifdef __ARM_FEATURE_SVE
+        mov      x0, sp
+        ptrue    p0.b
+        // Test some masked-out addresses by clearing some bits.
+        index    z0.b, #0, #1
+        cmpne    p0.b, p0/z, z0.b, #1    // Clear bit 1.
+        cmpne    p0.b, p0/z, z0.b, #3    // Clear bit 3.
+        cmpne    p0.b, p0/z, z0.b, #5    // Clear bit 5.
+        ld1b     {z0.b}, p0/z, [x0, #1, mul vl]
+#  endif
         ret
 # else
 #  error NYI
