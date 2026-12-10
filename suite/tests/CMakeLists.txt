@@ -5505,7 +5505,8 @@ if (BUILD_CLIENTS)
 
     if (X86 AND X64 AND UNIX AND NOT APPLE)
         # Run the invariant_checker on an OFFLINE_FILE_TYPE_ARCH_REGDEPS trace of
-        # ci_shared_app and kernel_xfer_app. We expect no invariant errors.
+        # allasm_repstr (to ensure we see an 8-operand instruction ("rep movs)) and
+        # kernel_xfer_app. We expect no invariant errors.
         # Generate an OFFLINE_FILE_TYPE_ARCH_REGDEPS trace by running record_filter
         # with: 1) -filter_encodings2regdeps to change instruction encodings; 2)
         # -filter_keep_func_ids 4294967498 (which is SYS_futex, associated to the only
@@ -5518,10 +5519,10 @@ if (BUILD_CLIENTS)
         # TRACE_MARKER_TYPE_UNCOMPLETED_INSTRUCTION is only temporary (xref i#7155);
         # 3) -filter_modify_marker_value 3,-1 (which changes the value of
         # TRACE_MARKER_TYPE_CPU_ID == 3 to INVALID_CPU_MARKER_VALUE == (uintptr_t)-1).
-        set(testname "tool.invariant_checker_on_regdeps_trace_ci_shared_app")
-        torun_record_filter("${testname}" ${ci_shared_app}
-          "invariant_checker_on_regdeps_trace_ci_shared_app"
-          "${drcachesim_path}@-simulator_type@record_filter@-filter_encodings2regdeps@-indir@${testname}.${ci_shared_app}.*.dir/trace@-outdir@${testname}.filtered.dir@-filter_marker_types@19,25,27,28,30,40,41@-filter_keep_func_ids@4294967498@-filter_modify_marker_value@3,-1"
+        set(testname "tool.invariant_checker_on_regdeps_trace_repstr")
+        torun_record_filter("${testname}" allasm_repstr
+          "invariant_checker_on_regdeps_trace_repstr"
+          "${drcachesim_path}@-simulator_type@record_filter@-filter_encodings2regdeps@-indir@${testname}.allasm_repstr.*.dir/trace@-outdir@${testname}.filtered.dir@-filter_marker_types@19,25,27,28,30,40,41@-filter_keep_func_ids@4294967498@-filter_modify_marker_value@3,-1"
           "invariant_checker")
 
         set(testname "tool.invariant_checker_on_regdeps_trace_kernel_xfer_app")
