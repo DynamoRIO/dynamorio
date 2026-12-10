@@ -4721,19 +4721,22 @@ test_skipped_memrefs(void *drcontext)
     // The ld1b's non-masked-out addresses are every other one.
     raw.push_back(make_block(offs_ld1b_imm, 1));
     constexpr uint64_t BASE_ADDR_LD1B = 0x1234;
-    // The tracer stores addresses w/o the disp.
+    // The gather base does have disp removal optimizations.
     raw.push_back(make_gather_base(BASE_ADDR_LD1B - DISP));
-    raw.push_back(make_memref(BASE_ADDR_LD1B - DISP + 1));
-    raw.push_back(make_memref(BASE_ADDR_LD1B - DISP + 3));
-    raw.push_back(make_memref(BASE_ADDR_LD1B - DISP + 5));
-    raw.push_back(make_memref(BASE_ADDR_LD1B - DISP + 7));
-    raw.push_back(make_memref(BASE_ADDR_LD1B - DISP + 9));
-    raw.push_back(make_memref(BASE_ADDR_LD1B - DISP + 11));
-    raw.push_back(make_memref(BASE_ADDR_LD1B - DISP + 13));
-    raw.push_back(make_memref(BASE_ADDR_LD1B - DISP + 15));
+    // The tracer stores normal addresses w/o the disp, but our scatter/gather
+    // expansion eliminates the disp on the instruction we instrument (and
+    // raw2trace correspondingly assumes no disp optimizations for scatter/gather).
+    raw.push_back(make_memref(BASE_ADDR_LD1B + 1));
+    raw.push_back(make_memref(BASE_ADDR_LD1B + 3));
+    raw.push_back(make_memref(BASE_ADDR_LD1B + 5));
+    raw.push_back(make_memref(BASE_ADDR_LD1B + 7));
+    raw.push_back(make_memref(BASE_ADDR_LD1B + 9));
+    raw.push_back(make_memref(BASE_ADDR_LD1B + 11));
+    raw.push_back(make_memref(BASE_ADDR_LD1B + 13));
+    raw.push_back(make_memref(BASE_ADDR_LD1B + 15));
     // The ld1h's non-masked-out addresses are just the last 2.
     raw.push_back(make_block(offs_ld1h_imm, 1));
-    constexpr uint64_t BASE_ADDR_LD1H = BASE_ADDR_LD1B - DISP;
+    constexpr uint64_t BASE_ADDR_LD1H = BASE_ADDR_LD1B;
     raw.push_back(make_gather_base(BASE_ADDR_LD1H));
     raw.push_back(make_memref(BASE_ADDR_LD1H + 12));
     raw.push_back(make_memref(BASE_ADDR_LD1H + 14));

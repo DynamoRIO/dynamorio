@@ -1,5 +1,5 @@
 /* **********************************************************
- * Copyright (c) 2022-2025 Google, Inc.  All rights reserved.
+ * Copyright (c) 2022-2026 Google, Inc.  All rights reserved.
  * Copyright (c) 2016 ARM Limited. All rights reserved.
  * **********************************************************/
 
@@ -191,6 +191,7 @@ get_processor_specific_info(void)
     /* Set SVE vector length for unit testing the off-line decoder. */
     dr_set_vector_length(256);
 #        endif
+    LOG(GLOBAL, LOG_TOP, 1, "Vector length is %d bits\n", dr_get_vector_length());
 }
 #    else /* defined(MACOS) */
 

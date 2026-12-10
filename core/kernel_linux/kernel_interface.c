@@ -993,6 +993,12 @@ kernel_irq_restore(unsigned long flags)
     local_irq_restore(flags);
 }
 
+bool
+kernel_irqs_disabled(void)
+{
+    return irqs_disabled();
+}
+
 /* The kernel names the handler of each system call after the architecture's native
  * system call ABI.
  */

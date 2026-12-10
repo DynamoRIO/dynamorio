@@ -669,6 +669,15 @@ append_restore_gpr(dcontext_t *dcontext, instrlist_t *ilist, bool absolute)
     APP(ilist,
         XINST_CREATE_move(dcontext, opnd_create_reg(DR_REG_SP),
                           opnd_create_reg(DR_REG_X0 + i)));
+#ifdef LINUX_KERNEL
+    /* SP is now back on the kernel stack; restore the kernel's DAIF mask before
+     * restoring the remaining GPRs and jumping to the code cache.
+     */
+    APP(ilist, RESTORE_FROM_DC(dcontext, DR_REG_W0 + i, DAIF_OFFSET));
+    APP(ilist,
+        INSTR_CREATE_msr(dcontext, opnd_create_reg(DR_REG_DAIF),
+                         opnd_create_reg(DR_REG_X0 + i)));
+#endif
     for (i = 0; i < 30; i += 2) {
         if ((REG_DCXT - DR_REG_X0) >> 1 != i >> 1) {
             /* ldp x(i), x(i+1), [x(dcxt), #xi_offset] */

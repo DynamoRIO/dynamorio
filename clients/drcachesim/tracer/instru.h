@@ -598,6 +598,8 @@ private:
     int
     insert_save_addr(void *drcontext, instrlist_t *ilist, instr_t *where,
                      reg_id_t reg_ptr, int adjust, opnd_t ref, bool write);
+    bool
+    can_store_base_reg_as_is(reg_id_t reg_base, reg_id_t reg_ptr);
     int
     insert_save_type_and_size(void *drcontext, instrlist_t *ilist, instr_t *where,
                               reg_id_t reg_ptr, reg_id_t scratch, int adjust,
