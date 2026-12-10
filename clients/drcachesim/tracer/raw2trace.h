@@ -809,30 +809,30 @@ protected:
         bitset_hash_table_t<app_pc> encoding_emitted;
         app_pc last_encoding_emitted = nullptr;
 
-        // Per-shard state for replaying timestamped kernel tracefs mapping events:
-        // - page_size: OS base page size from TRACE_MARKER_TYPE_PAGE_SIZE.
-        // - next_buffer_timestamp_us: next raw trace timestamp ahead of the current
-        //   instruction (the closing timestamp of the current raw buffer or an
-        //   intra-buffer syscall/signal timestamp), read ahead on demand only when an
-        //   unmapped page access occurs.
-        // - v2p_tracefs_event_idx: next unapplied index in v2p_tracefs_events_.
-        // - current_page_table: thread's current virtual-page to physical-page
-        //   mapping table as of the latest applied event in v2p_tracefs_events_.
-        //   A virtual page verified to have no mapping in v2p_tracefs_events_ is
-        //   cached here with a non-page-aligned sentinel (UNMAPPED_PHYS_PAGE = 1)
-        //   so repeated accesses avoid redundant lookahead scans until a later
-        //   mapping event overwrites it.
-        // - page_marked_in_chunk: virtual pages whose current translation marker
-        //   (either a physical/virtual pair or NOT_AVAILABLE) has already been
-        //   emitted in the active output archive chunk. Output traces are
-        //   partitioned into fixed-instruction-count chunks for parallel seeking, so
-        //   this set is cleared at every new chunk boundary (and individual entries
-        //   are erased whenever apply_v2p_tracefs_event changes a page's mapping) so
-        //   markers are emitted once per chunk and re-emitted on mapping updates.
+        // OS base page size from TRACE_MARKER_TYPE_PAGE_SIZE.
         uint64_t page_size = 0;
+
+        // Next raw trace timestamp ahead of the current instruction (the closing
+        // timestamp of the current raw buffer or an intra-buffer syscall/signal
+        // timestamp), read ahead on demand only when an unmapped page access occurs.
         uint64_t next_buffer_timestamp_us = 0;
+
+        // Next unapplied index in v2p_tracefs_events_.
         size_t v2p_tracefs_event_idx = 0;
+
+        // Thread's current virtual-page to physical-page mapping table as of the latest
+        // applied event in v2p_tracefs_events_. A virtual page verified to have no
+        // mapping in v2p_tracefs_events_ is cached here with a non-page-aligned sentinel
+        // (UNMAPPED_PHYS_PAGE = 1) so repeated accesses avoid redundant lookahead scans
+        // until a later mapping event overwrites it.
         std::unordered_map<uint64_t, uint64_t> current_page_table;
+
+        // Virtual pages whose current translation marker (either a physical/virtual pair
+        // or NOT_AVAILABLE) has already been emitted in the active output archive chunk.
+        // Output traces are partitioned into fixed-instruction-count chunks for parallel
+        // seeking, so this set is cleared at every new chunk boundary (and individual
+        // entries are erased whenever apply_v2p_tracefs_event changes a page's mapping)
+        // so markers are emitted once per chunk and re-emitted on mapping updates.
         std::unordered_set<uint64_t> page_marked_in_chunk;
 
         schedule_file_t::per_shard_t sched_data;
