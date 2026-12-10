@@ -90,6 +90,20 @@ reader_t::operator++()
     return *this;
 }
 
+int
+reader_t::adjust_encoding_copy_size(size_t total_encoding_size)
+{
+    assert(total_encoding_size <= MAX_ENCODING_LENGTH);
+    if (total_encoding_size == MAX_ENCODING_LENGTH) {
+        // We allow MAX_ENCODING_LENGTH for REGDEPS, where we can ignore the top padding
+        // byte. We can only store MAX_ENCODING_LENGTH-1 in encoding_info_t, so we only
+        // want to copy that much. We leave the top byte of cur_ref_.instr.encoding
+        // uninitialized, which is fine according to the REGDEPS specification.
+        return -1;
+    }
+    return 0;
+}
+
 bool
 reader_t::process_input_entry()
 {
@@ -146,13 +160,9 @@ reader_t::process_input_entry()
             at_eof_ = true;
             break;
         }
-        size_t copy_size = input_entry_->size;
-        if (last_encoding_.size + input_entry_->size == MAX_ENCODING_LENGTH) {
-            // Ignore the top byte, as discussed above.
-            --copy_size;
-        }
         memcpy(last_encoding_.bits + last_encoding_.size, input_entry_->encoding,
-               copy_size);
+               input_entry_->size +
+                   adjust_encoding_copy_size(last_encoding_.size + input_entry_->size));
         // The encoding_info_t size field is unsigned char so ensure it doesn't
         // overflow.  We avoid std::numeric_limits::max to avoid conflicts with
         // Windows headers.
@@ -241,21 +251,17 @@ reader_t::process_input_entry()
                     // Encoding errors indicate serious problems so we always abort.
                     assert_release_too(false);
                 }
-                size_t copy_size = last_encoding_.size;
-                if (copy_size == MAX_ENCODING_LENGTH) {
-                    // Ignore the top byte, as discussed above. Leave the top byte
-                    // of cur_ref_.instr.encoding uninitialized, which is fine
-                    // according to the REGDEPS specification.
-                    --copy_size;
-                }
-                memcpy(cur_ref_.instr.encoding, last_encoding_.bits, copy_size);
+                memcpy(cur_ref_.instr.encoding, last_encoding_.bits,
+                       last_encoding_.size +
+                           adjust_encoding_copy_size(last_encoding_.size));
                 cur_ref_.instr.encoding_is_new = true;
                 encodings_[cur_ref_.instr.addr] = last_encoding_;
             } else {
                 cur_ref_.instr.encoding_is_new = false;
                 const auto &it = encodings_.find(cur_ref_.instr.addr);
                 if (it != encodings_.end()) {
-                    memcpy(cur_ref_.instr.encoding, it->second.bits, it->second.size);
+                    memcpy(cur_ref_.instr.encoding, it->second.bits,
+                           it->second.size + adjust_encoding_copy_size(it->second.size));
                 } else if (!expect_no_encodings_ &&
                            // A thread can migrate after encoding records are seen.
                            // It is up to the user to properly handle encodings
