@@ -3953,6 +3953,8 @@ void
 raw2trace_t::apply_v2p_tracefs_event(raw2trace_thread_data_t *tdata,
                                      const v2p_tracefs_event_t &event)
 {
+    // A zero page size would apply every page of the event to its first page.
+    DR_ASSERT(tdata->page_size != 0);
     for (uint64_t i = 0; i < event.page_count; ++i) {
         uint64_t vpage = event.vaddr + i * tdata->page_size;
         uint64_t ppage = event.paddr + i * tdata->page_size;
