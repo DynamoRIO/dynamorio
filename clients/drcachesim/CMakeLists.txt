@@ -163,6 +163,18 @@ set(client_and_sim_srcs
   common/options.cpp
   common/trace_entry.cpp)
 
+if (AARCH64)
+  set(astf_dir "${PROJECT_SOURCE_DIR}/third_party/astf")
+  add_library(astf STATIC
+    "${astf_dir}/astf_impl.cc"
+    "${astf_dir}/astf_interface.cc"
+    "${astf_dir}/trace_io_unix.cc")
+  include_directories(astf "${astf_dir}")
+  target_link_libraries(astf ${zlib_libs} ${liblzma})
+  DR_export_target(astf)
+  install_exported_target(astf ${INSTALL_CLIENTS_LIB})
+endif ()
+
 # i#2006: we split our tools into libraries for combining as desired in separate
 # launchers.  Since they are exported in the same dir as other tools like drcov,
 # we use a drmemtrace_ prefix.
@@ -182,6 +194,9 @@ add_exported_library(drmemtrace_syscall_mix STATIC tools/syscall_mix.cpp)
 add_exported_library(drmemtrace_view STATIC
                      tools/view.cpp tracer/raw2trace_shared.cpp)
 add_exported_library(drmemtrace_func_view STATIC tools/func_view.cpp)
+if (AARCH64)
+  add_exported_library(drmemtrace_astf_writer STATIC tools/astf_writer.cpp)
+endif ()
 add_exported_library(drmemtrace_invariant_checker STATIC tools/invariant_checker.cpp)
 add_exported_library(drmemtrace_schedule_stats STATIC tools/schedule_stats.cpp)
 add_exported_library(drmemtrace_decode_cache STATIC
@@ -197,6 +212,9 @@ target_link_libraries(drmemtrace_invariant_checker drdecode drmemtrace_schedule_
 target_link_libraries(drmemtrace_decode_cache drcovlib_static)
 target_link_libraries(drmemtrace_opcode_mix drmemtrace_decode_cache)
 target_link_libraries(drmemtrace_view drmemtrace_decode_cache)
+if (AARCH64)
+  target_link_libraries(drmemtrace_astf_writer astf)
+endif ()
 
 configure_DynamoRIO_standalone(drmemtrace_decode_cache)
 configure_DynamoRIO_standalone(drmemtrace_opcode_mix)
@@ -332,6 +350,9 @@ target_link_libraries(drmemtrace_launcher drmemtrace_simulator drmemtrace_reuse_
   drmemtrace_opcode_mix drmemtrace_syscall_mix drmemtrace_view drmemtrace_func_view
   drmemtrace_raw2trace directory_iterator drmemtrace_invariant_checker
   drmemtrace_schedule_stats drmemtrace_record_filter drmemtrace_mutex_dbg_owned)
+if (AARCH64)
+  target_link_libraries(drmemtrace_launcher drmemtrace_astf_writer)
+endif()
 if (UNIX)
     target_link_libraries(drmemtrace_launcher dl)
 endif ()
@@ -442,6 +463,9 @@ install_client_nonDR_header(drmemtrace simulator/policy_bit_plru.h)
 install_client_nonDR_header(drmemtrace simulator/tlb_simulator_create.h)
 install_client_nonDR_header(drmemtrace tools/view_create.h)
 install_client_nonDR_header(drmemtrace tools/func_view_create.h)
+if (AARCH64)
+  install_client_nonDR_header(drmemtrace tools/astf_writer_create.h)
+endif ()
 install_client_nonDR_header(drmemtrace tools/filter/record_filter_create.h)
 install_client_nonDR_header(drmemtrace tools/filter/record_filter.h)
 install_client_nonDR_header(drmemtrace tools/filter/kernel_filter.h)
@@ -695,6 +719,9 @@ restore_nonclient_flags(drmemtrace_opcode_mix OFF)
 restore_nonclient_flags(drmemtrace_syscall_mix OFF)
 restore_nonclient_flags(drmemtrace_view OFF)
 restore_nonclient_flags(drmemtrace_func_view OFF)
+if (AARCH64)
+  restore_nonclient_flags(drmemtrace_astf_writer OFF)
+endif()
 restore_nonclient_flags(drmemtrace_record_filter OFF)
 restore_nonclient_flags(drmemtrace_analyzer OFF)
 restore_nonclient_flags(drmemtrace_invariant_checker OFF)
@@ -770,6 +797,9 @@ add_win32_flags(drmemtrace_opcode_mix OFF)
 add_win32_flags(drmemtrace_syscall_mix OFF)
 add_win32_flags(drmemtrace_view OFF)
 add_win32_flags(drmemtrace_func_view OFF)
+if (AARCH64)
+  add_win32_flags(drmemtrace_astf_writer OFF)
+endif ()
 add_win32_flags(drmemtrace_record_filter OFF)
 add_win32_flags(drmemtrace_analyzer OFF)
 add_win32_flags(drmemtrace_invariant_checker OFF)
@@ -898,6 +928,9 @@ add_subdirectory(tools/external)
 # of these executables.
 
 if (BUILD_TESTS)
+  # Make test-only functions such as enable_all_test_cpu_features() available to tests.
+  add_definitions(-DBUILD_TESTS)
+
   add_executable(tool.reuse_distance.unit_tests tests/reuse_distance_test.cpp)
   target_link_libraries(tool.reuse_distance.unit_tests drmemtrace_reuse_distance
     drmemtrace_static test_helpers)
@@ -968,6 +1001,9 @@ if (BUILD_TESTS)
     drmemtrace_opcode_mix drmemtrace_syscall_mix drmemtrace_view drmemtrace_func_view
     drmemtrace_raw2trace directory_iterator drmemtrace_invariant_checker
     drmemtrace_schedule_stats drmemtrace_analyzer drmemtrace_record_filter)
+  if (AARCH64)
+    target_link_libraries(tool.drcachesim.core_sharded drmemtrace_astf_writer)
+  endif ()
   if (UNIX)
     target_link_libraries(tool.drcachesim.core_sharded dl)
   endif ()
@@ -1136,6 +1172,17 @@ if (BUILD_TESTS)
              COMMAND tool.drcachesim.histogram_test)
     set_tests_properties(tool.drcachesim.histogram_test PROPERTIES
       TIMEOUT ${test_seconds})
+
+    if (AARCH64)
+      add_executable(tool.drcacheoff.astf_writer_test tests/astf_writer_test.cpp reader/file_reader.cpp)
+      configure_DynamoRIO_standalone(tool.drcacheoff.astf_writer_test)
+      add_win32_flags(tool.drcacheoff.astf_writer_test ON)
+      target_link_libraries(tool.drcacheoff.astf_writer_test drmemtrace_astf_writer drmemtrace_simulator
+        drmemtrace_analyzer drmemtrace_decode_cache test_helpers)
+      add_test(NAME tool.drcacheoff.astf_writer_test
+        COMMAND tool.drcacheoff.astf_writer_test)
+      set_tests_properties(tool.drcacheoff.astf_writer_test PROPERTIES TIMEOUT ${test_seconds})
+    endif ()
 
     add_executable(tool.drcacheoff.burst_static tests/burst_static.cpp)
     configure_DynamoRIO_static(tool.drcacheoff.burst_static)
@@ -1465,4 +1512,3 @@ add_custom_command(
 
 # propagate to parent dir
 set(exported_targets_append "${exported_targets_append}" PARENT_SCOPE)
-

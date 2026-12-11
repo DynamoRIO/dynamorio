@@ -1,5 +1,6 @@
 /* **********************************************************
  * copyright (c) 2016-2026 Google, Inc.  All rights reserved.
+ * Copyright 2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
  * **********************************************************/
 
 /*
@@ -58,6 +59,7 @@
 #include "tools/basic_counts_create.h"
 #include "tools/filter/record_filter_create.h"
 #include "tools/func_view_create.h"
+#include "tools/astf_writer_create.h"
 #include "tools/histogram_create.h"
 #include "tools/invariant_checker.h"
 #include "tools/invariant_checker_create.h"
@@ -281,6 +283,14 @@ analyzer_multi_t::create_analysis_tool_from_options(const std::string &tool)
         }
         return func_view_tool_create(funclist_file_path, op_show_func_trace.get_value(),
                                      op_verbose.get_value());
+#ifdef AARCH64
+    } else if (tool == ASTF_WRITER) {
+        return astf_writer_create(op_cpu_scheduling.get_value(), op_num_cores.get_value(),
+                                  op_skip_refs.get_value(), op_sim_refs.get_value(),
+                                  op_astf_workaround_pc.get_value(),
+                                  op_verbose.get_value(),
+                                  op_astf_max_compression.get_value());
+#endif
     } else if (tool == INVARIANT_CHECKER) {
         return create_invariant_checker();
     } else if (tool == SCHEDULE_STATS) {
@@ -292,7 +302,8 @@ analyzer_multi_t::create_analysis_tool_from_options(const std::string &tool)
             ERRMSG("Usage error: unsupported analyzer type \"%s\". "
                    "Please choose " CPU_CACHE ", " MISS_ANALYZER ", " TLB ", " HISTOGRAM
                    ", " REUSE_DIST ", " BASIC_COUNTS ", " OPCODE_MIX ", " SYSCALL_MIX
-                   ", " VIEW ", " FUNC_VIEW ", or some external analyzer.\n",
+                   ", " VIEW ", " FUNC_VIEW IF_AARCH64(
+                       ", " ASTF_WRITER) ", or some external analyzer.\n",
                    tool.c_str());
         }
         return ext_tool;

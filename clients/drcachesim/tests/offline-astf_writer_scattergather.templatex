@@ -1,0 +1,44 @@
+Hello, world!
+\[0usec:0inst:[0-9]*mref\] Enabled ASTF writer
+\[[0-9]*usec:0inst:[0-9]*mref\] Registered CPU 0 and opened trace: drmemtrace_cpu000\.basic\.gz\.astf
+#ifdef __ARM_FEATURE_SVE2
+\[ASTF writer] processed: [0-9]* memrefs, 997 instructions, [0-9]* timestamps
+\[[0-9]*usec:997inst:[0-9]*mref\] Destroying trace converter...
+#else
+\[ASTF writer] processed: [0-9]* memrefs, 958 instructions, [0-9]* timestamps
+\[[0-9]*usec:958inst:[0-9]*mref\] Destroying trace converter...
+#endif
+.*
+STATS
+.*
+====== \[ CPU 0 \] ======
+#ifdef __ARM_FEATURE_SVE2
+instr_count                  997
+#else
+instr_count                  958
+#endif
+pc_discont                     0.0\.00000
+atomic                         0.0\.00000
+branch_shelf_cpu               0.0\.00000
+branch_unshelf_cpu             0.0\.00000
+kernel_rseq                    0.0\.00000
+kernel_event                   0.0\.00000
+kernel_xfer                    0.0\.00000
+rseq_bogus_jump                0[^0-9.]*0.00000
+workaround_pc                  0.0\.00000
+.*
+------- \[ Total Aggregated Stats \] -------
+#ifdef __ARM_FEATURE_SVE2
+instr_count                  997
+#else
+instr_count                  958
+#endif
+pc_discont                     0.0\.00000
+atomic                         0.0\.00000
+branch_shelf_cpu               0.0\.00000
+branch_unshelf_cpu             0.0\.00000
+kernel_rseq                    0.0\.00000
+kernel_event                   0.0\.00000
+kernel_xfer                    0.0\.00000
+rseq_bogus_jump                0[^0-9.]*0.00000
+workaround_pc                  0.0\.00000

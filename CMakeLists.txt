@@ -1,7 +1,7 @@
 # **********************************************************
 # Copyright (c) 2010-2026 Google, Inc.    All rights reserved.
 # Copyright (c) 2009-2010 VMware, Inc.    All rights reserved.
-# Copyright (c) 2018 Arm Limited          All rights reserved.
+# Copyright 2016, 2018, 2020, 2022-2026 Arm Limited
 # Copyright (c) 2026 Meta Platforms, Inc. All rights reserved.
 # **********************************************************
 
@@ -2055,6 +2055,11 @@ int main(void) {
   if (libxxhash)
     message(STATUS "Found libxxhash: ${libxxhash}")
   endif ()
+endif ()
+
+if (AARCH64)
+  # Required to build drmemtrace astf_writer tool.
+  find_library(liblzma lzma)
 endif ()
 
 if (BUILD_CLIENTS)

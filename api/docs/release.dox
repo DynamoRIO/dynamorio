@@ -337,6 +337,8 @@ Further non-compatibility-affecting changes include:
    on x86. It is currently only supported on Linux.
  - Added "zstd" to the drmemtrace -compress option for the final offline trace
    files, when built with libzstd.
+ - Added support for the conversion of raw drmemtrace files to ASTF (Arm Architectural
+   Structured Trace Format) using a new "astf_writer" tool, see \ref sec_astf_writer.
 
 **************************************************
 <hr>

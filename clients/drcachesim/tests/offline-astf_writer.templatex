@@ -1,0 +1,33 @@
+Hello, world!
+\[0usec:0inst:[6-7]mref\] Enabled ASTF writer
+\[[0-9]*usec:0inst:[7-8]mref\] Registered CPU [0-9]* and opened trace: drmemtrace_cpu[0-9]*.basic.gz.astf
+\[ASTF writer\] processed: 1[0-9]* memrefs, 1[0-9]* instructions, [0-9]* timestamps
+\[[0-9]*usec:1[0-9]*inst:1[0-9]*mref\] Destroying trace converter...
+
+
+STATS
+
+
+====== \[ CPU [0-9]* \] ======
+instr_count               1[0-9]*
+pc_discont                     0[^0-9.]*0.00000
+atomic                        [0-9]*[^0-9.]*0.[0-9]*
+branch_shelf_cpu               0[^0-9.]*0.00000
+branch_unshelf_cpu             0[^0-9.]*0.00000
+kernel_rseq                    0[^0-9.]*0.00000
+kernel_event                   0[^0-9.]*0.00000
+kernel_xfer                    0[^0-9.]*0.00000
+rseq_bogus_jump                0[^0-9.]*0.00000
+workaround_pc                  0[^0-9.]*0.00000
+
+------- \[ Total Aggregated Stats \] -------
+instr_count               1[0-9]*
+pc_discont                     0[^0-9.]*0.00000
+atomic                        [0-9]*[^0-9.]*0.[0-9]*
+branch_shelf_cpu               0[^0-9.]*0.00000
+branch_unshelf_cpu             0[^0-9.]*0.00000
+kernel_rseq                    0[^0-9.]*0.00000
+kernel_event                   0[^0-9.]*0.00000
+kernel_xfer                    0[^0-9.]*0.00000
+rseq_bogus_jump                0[^0-9.]*0.00000
+workaround_pc                  0[^0-9.]*0.00000
