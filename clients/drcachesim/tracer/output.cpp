@@ -278,7 +278,7 @@ static LZ4F_preferences_t lz4_ops = {
     /*compressionLevel=*/0,
     /*autoFlush=*/0,
     /*do not favorDecSpeed=*/0,
-    /*reserved=*/ { 0, 0, 0 },
+    // Leave reserved fields and/or the new nbWorkers as 0.
 };
 #endif
 
