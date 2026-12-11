@@ -1091,6 +1091,10 @@ ldp    (%x2)[8byte] -> %w0 %w1
 stp    %w0 %w1 -> (%x2)[8byte]
 blr    %x5 -> %x30
 test_xinst complete
+ldp    (%x3)[16byte] -> %x0 %x1
+ldp    (%x3)[16byte] -> %x0 %x1
+ldp    (%x3)[16byte] %x3 $0x0000000000000000 -> %x0 %x1 %x3
+ldp    (%x3)[16byte] %x3 $0x0000000000000000 -> %x0 %x1 %x3
 test_opnd complete
 test_mov_instr_addr complete
 fcvtas %s1 -> %w20
