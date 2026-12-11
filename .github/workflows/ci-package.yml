@@ -300,11 +300,8 @@ jobs:
         git clone --depth=2 https://github.com/DynamoRIO/drmemory.git drmemory
         cd drmemory && git submodule update --init --recursive --depth 250 && cd ..
 
-    # Install Doxygen.
-    - uses: ssciwr/doxygen-install@v1
-      with:
-        # TODO i#7796: Fix failures seen on Doxygen 1.16.1.
-        version: "1.14.0"
+    - name: Install doxygen
+      run: choco install doxygen.install graphviz
 
     - name: Download Packages
       shell: powershell
