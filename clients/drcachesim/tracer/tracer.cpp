@@ -161,17 +161,17 @@ named_pipe_t ipc_pipe;
 static constexpr size_t MAX_INSTRU_SIZE =
     std::max(sizeof(offline_instru_t), sizeof(online_instru_t));
 instru_t *instru;
+// Cached entry size for drmemtrace_get_bytes_written().
+static size_t instru_entry_size;
 
 static client_id_t client_id;
-void *mutex;                 /* for multithread support */
-uint64 num_refs_racy;        /* racy global memory reference count */
-uint64 num_filter_refs_racy; /* racy global memory reference count in warmup mode */
-uint64 num_false_sentinels;  /* Racy global count of false REDZONE_SENTINEL hit. */
-static uint64 num_refs;      /* keep a global memory reference count */
+void *mutex;                         /* for multithread support */
+std::atomic<uint64> num_refs;        /* Global trace records written. */
+std::atomic<uint64> num_filter_refs; /* Global records written in warmup mode. */
+uint64 num_false_sentinels; /* Racy global count of false REDZONE_SENTINEL hit. */
 static uint64 num_writeouts;
 static uint64 num_v2p_writeouts;
 static uint64 num_phys_markers;
-static uint64 bytes_written; /* Cached for drmemtrace_get_bytes_written(). */
 
 static drmgr_priority_t pri_pre_bbdup = { sizeof(drmgr_priority_t),
                                           DRMGR_PRIORITY_NAME_MEMTRACE, NULL, NULL,
@@ -2506,7 +2506,6 @@ event_thread_exit(void *drcontext)
         exit_thread_io(drcontext);
 
         dr_mutex_lock(mutex);
-        num_refs += data->num_refs;
         num_writeouts += data->num_writeouts;
         num_v2p_writeouts += data->num_v2p_writeouts;
         num_phys_markers += data->num_phys_markers;
@@ -2544,12 +2543,13 @@ event_exit(void)
     }
 #endif
     dr_log(NULL, DR_LOG_ALL, 1, "drcachesim num refs seen: " UINT64_FORMAT_STRING "\n",
-           num_refs);
+           num_refs.load(std::memory_order_acquire));
     NOTIFY(1,
            "drmemtrace exiting process " PIDFMT "; traced " UINT64_FORMAT_STRING
            " references in " UINT64_FORMAT_STRING " writeouts with " UINT64_FORMAT_STRING
            " false sentinels.\n",
-           dr_get_process_id(), num_refs, num_writeouts, num_false_sentinels);
+           dr_get_process_id(), num_refs.load(std::memory_order_acquire), num_writeouts,
+           num_false_sentinels);
     if (op_use_physical.get_value()) {
         dr_log(NULL, DR_LOG_ALL, 1,
                "drcachesim num physical address markers emitted: " UINT64_FORMAT_STRING
@@ -2567,9 +2567,6 @@ event_exit(void)
         }
     }
 #endif
-    // Cache for drmemtrace_get_bytes_written().
-    bytes_written = num_refs * instru->sizeof_entry();
-
     /* we use placement new for better isolation */
     instru->~instru_t();
     dr_global_free(instru, MAX_INSTRU_SIZE);
@@ -2616,9 +2613,8 @@ event_exit(void)
     should_trace_thread_cb = nullptr;
     trace_thread_cb_user_data = nullptr;
     thread_filtering_enabled = false;
-    num_refs = 0;
-    num_refs_racy = 0;
-    num_filter_refs_racy = 0;
+    // We don't clear num_refs until init, to support drmemtrace_get_bytes_written().
+    num_filter_refs = 0;
 
     exit_record_syscall();
     delete_instr_window_lists();
@@ -2983,7 +2979,7 @@ drmemtrace_filter_threads(bool (*should_trace_thread)(thread_id_t tid, void *use
 uint64
 drmemtrace_get_bytes_written()
 {
-    return bytes_written;
+    return num_refs.load(std::memory_order_acquire) * instru_entry_size;
 }
 
 /* We export drmemtrace_client_main so that a global dr_client_main can initialize
@@ -3115,13 +3111,17 @@ drmemtrace_client_main(client_id_t id, int argc, const char *argv[])
     instru->fill_with_sentinel(redzone_test, instru->sizeof_entry(), REDZONE_SENTINEL);
     DR_ASSERT(*(ptr_int_t *)redzone_test == REDZONE_SENTINEL);
 
+    // Support for drmemtrace_get_bytes_written() being called after a prior exit:
+    // delay clearing until next init, and cache the entry size for access after
+    // instru is cleaned up.
+    num_refs = 0;
+    instru_entry_size = instru->sizeof_entry();
+
     if (op_offline.get_value() &&
         !func_trace_init(append_marker_seg_base, file_ops_func.write_file,
                          funclist_file)) {
         FATAL("Failed to initialized function tracing.\n");
     }
-
-    bytes_written = 0;
 
     /* We need an extra for -L0I_filter and -L0D_filter. */
     if (op_L0I_filter.get_value() || op_L0D_filter.get_value())

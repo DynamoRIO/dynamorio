@@ -1000,8 +1000,11 @@ output_buffer(void *drcontext, per_thread_t *data, byte *buf_base, byte *buf_ptr
     DR_ASSERT(span % instru->sizeof_entry() == 0);
     uint current_num_refs = (uint)(span / instru->sizeof_entry());
     data->num_refs += current_num_refs;
+    num_refs.fetch_add(current_num_refs, std::memory_order_release);
     uintptr_t mode = tracing_mode.load(std::memory_order_acquire);
-    if (mode != BBDUP_MODE_L0_FILTER)
+    if (mode == BBDUP_MODE_L0_FILTER)
+        num_filter_refs.fetch_add(current_num_refs, std::memory_order_release);
+    else
         data->bytes_written += buf_ptr - pipe_start;
     bool is_v2p = false;
     if (buf_base >= data->v2p_buf &&
@@ -1470,15 +1473,13 @@ process_and_output_buffer(void *drcontext, bool skip_size_cap, bool at_thread_ex
     }
     BUF_PTR(data->seg_base) += append_unit_header(drcontext, BUF_PTR(data->seg_base),
                                                   dr_get_thread_id(drcontext), window);
-    num_refs_racy += current_num_refs;
-    if (mode == BBDUP_MODE_L0_FILTER) {
-        num_filter_refs_racy += current_num_refs;
-    }
     // When -L0_filter_until_instrs is used with -exit_after_tracing, the
     // exit_after_tracing limit applies to the full trace and not the filtered trace so we
     // can skip this check in filter mode.
     if (mode != BBDUP_MODE_L0_FILTER && op_exit_after_tracing.get_value() > 0 &&
-        (num_refs_racy - num_filter_refs_racy) > op_exit_after_tracing.get_value()) {
+        (num_refs.load(std::memory_order_acquire) -
+         num_filter_refs.load(std::memory_order_acquire)) >
+            op_exit_after_tracing.get_value()) {
         dr_mutex_lock(mutex);
         if (!exited_process) {
             exited_process = true;
@@ -1487,7 +1488,8 @@ process_and_output_buffer(void *drcontext, bool skip_size_cap, bool at_thread_ex
             // the process but that requires a client-triggered detach so for now
             // we settle for exiting.
             NOTIFY(0, "Exiting process after ~" UINT64_FORMAT_STRING " references.\n",
-                   num_refs_racy - num_filter_refs_racy);
+                   num_refs.load(std::memory_order_acquire) -
+                       num_filter_refs.load(std::memory_order_acquire));
             dr_exit_process(0);
         }
         dr_mutex_unlock(mutex);

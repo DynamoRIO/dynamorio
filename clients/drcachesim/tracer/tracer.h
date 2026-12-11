@@ -261,9 +261,8 @@ extern drmemtrace_started_tracing_func_t started_tracing_func;
 extern drmemtrace_ended_tracing_func_t ended_tracing_func;
 extern void *tracing_func_arg;
 
-extern uint64 num_refs_racy; /* racy global memory reference count */
-extern uint64
-    num_filter_refs_racy; /* racy global memory reference count in warmup mode */
+extern std::atomic<uint64> num_refs;        /* Global trace records written. */
+extern std::atomic<uint64> num_filter_refs; /* Global records written in warmup mode. */
 extern char logsubdir[MAXIMUM_PATH];
 extern char winsubdir[MAXIMUM_PATH];
 extern char subdir_prefix[MAXIMUM_PATH]; /* Holds op_subdir_prefix. */
@@ -292,7 +291,9 @@ static inline bool
 is_num_refs_beyond_global_max(void)
 {
     return op_max_global_trace_refs.get_value() > 0 &&
-        (num_refs_racy - num_filter_refs_racy) > op_max_global_trace_refs.get_value();
+        (num_refs.load(std::memory_order_acquire) -
+         num_filter_refs.load(std::memory_order_acquire)) >
+        op_max_global_trace_refs.get_value();
 }
 
 static inline bool
