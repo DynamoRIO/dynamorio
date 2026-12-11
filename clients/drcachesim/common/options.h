@@ -218,7 +218,6 @@ extern dynamorio::droption::droption_t<unsigned int> op_miss_count_threshold;
 extern dynamorio::droption::droption_t<double> op_miss_frac_threshold;
 extern dynamorio::droption::droption_t<double> op_confidence_threshold;
 extern dynamorio::droption::droption_t<bool> op_enable_drstatecmp;
-extern dynamorio::droption::droption_t<uint64_t> op_astf_workaround_pc;
 extern dynamorio::droption::droption_t<bool> op_astf_max_compression;
 #ifdef BUILD_PT_TRACER
 extern dynamorio::droption::droption_t<bool> op_enable_kernel_tracing;

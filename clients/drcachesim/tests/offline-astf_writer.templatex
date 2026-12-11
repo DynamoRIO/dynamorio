@@ -18,7 +18,6 @@ kernel_rseq                    0[^0-9.]*0.00000
 kernel_event                   0[^0-9.]*0.00000
 kernel_xfer                    0[^0-9.]*0.00000
 rseq_bogus_jump                0[^0-9.]*0.00000
-workaround_pc                  0[^0-9.]*0.00000
 
 ------- \[ Total Aggregated Stats \] -------
 instr_count               1[0-9]*
@@ -30,4 +29,3 @@ kernel_rseq                    0[^0-9.]*0.00000
 kernel_event                   0[^0-9.]*0.00000
 kernel_xfer                    0[^0-9.]*0.00000
 rseq_bogus_jump                0[^0-9.]*0.00000
-workaround_pc                  0[^0-9.]*0.00000

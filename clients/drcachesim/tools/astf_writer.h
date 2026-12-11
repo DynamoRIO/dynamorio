@@ -76,8 +76,6 @@ private:
     // Factory function to create new trace sinks.
     create_sink_t create_sink_;
 
-    uint64_t config_workaround_pc_; // Configurable PC for PC inconsistency workaround.
-
     // Trace version/mode information.
     int trace_version_;
     uint64_t filetype_;
@@ -110,7 +108,6 @@ private:
         uint64_t kernel_xfer;  // Return from kernel switch in thread.
         uint64_t
             rseq_bogus_jump; // Detected an rseq abort which had a bogus interrupted PC.
-        uint64_t workaround_pc; // How often was the PC inconsistency workaround applied.
 
         uint64_t instr_count; // Total number of (successful) instructions.
     };
@@ -171,11 +168,10 @@ private:
 
 public:
     astf_writer_t(bool cpu_scheduling, unsigned int num_cores, uint64_t skip_refs,
-                  uint64_t sim_refs, uint64_t workaround_pc, unsigned int verbose,
-                  bool max_compression);
+                  uint64_t sim_refs, unsigned int verbose, bool max_compression);
     astf_writer_t(bool cpu_scheduling, unsigned int num_cores, uint64_t skip_refs,
-                  uint64_t sim_refs, uint64_t workaround_pc, unsigned int verbose,
-                  bool max_compression, create_sink_t create_sink);
+                  uint64_t sim_refs, unsigned int verbose, bool max_compression,
+                  create_sink_t create_sink);
     ~astf_writer_t(void);
 
     std::string

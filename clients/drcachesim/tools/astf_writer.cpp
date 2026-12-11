@@ -104,23 +104,20 @@ public:
 
 analysis_tool_t *
 astf_writer_create(bool cpu_scheduling, unsigned int num_cores, uint64_t skip_refs,
-                   uint64_t sim_refs, uint64_t workaround_pc, unsigned int verbose,
-                   bool max_compression)
+                   uint64_t sim_refs, unsigned int verbose, bool max_compression)
 {
-    return new astf_writer_t(cpu_scheduling, num_cores, skip_refs, sim_refs,
-                             workaround_pc, verbose, max_compression);
+    return new astf_writer_t(cpu_scheduling, num_cores, skip_refs, sim_refs, verbose,
+                             max_compression);
 }
 
 const std::string astf_writer_t::TOOL_NAME = "ASTF writer";
 
 astf_writer_t::astf_writer_t(bool cpu_scheduling, unsigned int num_cores,
-                             uint64_t skip_refs, uint64_t sim_refs,
-                             uint64_t workaround_pc, unsigned int verbose,
+                             uint64_t skip_refs, uint64_t sim_refs, unsigned int verbose,
                              bool max_compression,
                              astf_writer_t::create_sink_t create_sink)
     : simulator_t(num_cores, skip_refs, 0, 0.0, sim_refs, cpu_scheduling, false, verbose)
     , create_sink_(std::move(create_sink))
-    , config_workaround_pc_(workaround_pc)
     , trace_version_(-1)
     , filetype_(~0ULL)
     , need_branch_tracking_(false)
@@ -141,11 +138,10 @@ astf_writer_t::astf_writer_t(bool cpu_scheduling, unsigned int num_cores,
 }
 
 astf_writer_t::astf_writer_t(bool cpu_scheduling, unsigned int num_cores,
-                             uint64_t skip_refs, uint64_t sim_refs,
-                             uint64_t workaround_pc, unsigned int verbose,
+                             uint64_t skip_refs, uint64_t sim_refs, unsigned int verbose,
                              bool max_compression)
-    : astf_writer_t(cpu_scheduling, num_cores, skip_refs, sim_refs, workaround_pc,
-                    verbose, max_compression, libastf_sink_t::create_sink)
+    : astf_writer_t(cpu_scheduling, num_cores, skip_refs, sim_refs, verbose,
+                    max_compression, libastf_sink_t::create_sink)
 {
 }
 
@@ -1146,28 +1142,15 @@ astf_writer_t::process_cpu(cpu_state_t &cpu, thread_state_t &tid_entry, addr_t n
             // PC discontinuity on a non-branch, if it wasn't after a syscall this is a
             // problem.
         } else if (!pc_contiguous && !is_syscall) {
-            // Check if the next PC is the registered workaround PC. If so, "solve" the
-            // problem by requesting a Context record before the next instr, and log a
-            // warning.
-            if ((config_workaround_pc_ != 0) && (next_pc == config_workaround_pc_)) {
-                print_msg("Warning: CPU ", cpu.cpuidx, ", TID ", cpu.tid,
-                          " observed PC discontinuity from PC 0x", std::hex, cur_pc,
-                          " to special PC 0x", next_pc, std::dec,
-                          ". Matched astf_workaround_pc, applying Context record "
-                          "workaround.\n");
-                cpu.context_pending = true;
-                cpu.stats.workaround_pc++;
-            } else {
-                // If we see a PC discontinuity but not have seen appropriate markers,
-                // that's an error/problem.
-                print_msg("Error: CPU ", cpu.cpuidx,
-                          " observed PC discontinuity from PC 0x", std::hex, cur_pc,
-                          " to 0x", next_pc, std::dec, " after instruction:\n");
-                print_instr(cpu.cpuidx);
-                cpu.stats.pc_discont++;
+            // If we see a PC discontinuity but have not seen appropriate markers,
+            // that's an error/problem.
+            print_msg("Error: CPU ", cpu.cpuidx, " observed PC discontinuity from PC 0x",
+                      std::hex, cur_pc, " to 0x", next_pc, std::dec,
+                      " after instruction:\n");
+            print_instr(cpu.cpuidx);
+            cpu.stats.pc_discont++;
 
-                return false;
-            }
+            return false;
         }
     } else {
         if (is_branch) {
@@ -1384,10 +1367,6 @@ astf_writer_t::print_stats(stats_t *stats)
               << std::fixed << std::setprecision(5)
               << stats->rseq_bogus_jump * 1000.0 / stats->instr_count << "\n";
 #endif
-    // How often was the PC inconsistency workaround applied.
-    std::cerr << "workaround_pc       " << std::setw(12) << stats->workaround_pc << "\t"
-              << std::fixed << std::setprecision(5)
-              << stats->workaround_pc * 1000.0 / stats->instr_count << "\n";
 }
 
 void
@@ -1417,8 +1396,6 @@ astf_writer_t::sum_stats(stats_t *stats)
     // Detected an rseq abort which had a bogus interrupted PC.
     summed_stats_.rseq_bogus_jump += stats->rseq_bogus_jump;
 #endif
-    // How often was the PC inconsistency workaround applied.
-    summed_stats_.workaround_pc += stats->workaround_pc;
 }
 
 // Close all traces and dump stats.

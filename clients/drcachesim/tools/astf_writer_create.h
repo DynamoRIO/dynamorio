@@ -56,7 +56,7 @@ namespace drmemtrace {
  */
 analysis_tool_t *
 astf_writer_create(bool cpu_scheduling, unsigned int num_cores, uint64_t skip_refs,
-                   uint64_t sim_refs, uint64_t workaround_pc, unsigned int verbose = 0,
+                   uint64_t sim_refs, unsigned int verbose = 0,
                    bool max_compression = false);
 
 } // namespace drmemtrace

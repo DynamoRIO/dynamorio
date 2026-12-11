@@ -1018,12 +1018,6 @@ droption_t<bool> op_enable_drstatecmp(
     DROPTION_SCOPE_CLIENT, "enable_drstatecmp", false, "Enable the drstatecmp library.",
     "When true, this option enables the drstatecmp library that performs state "
     "comparisons to detect instrumentation-induced bugs due to state clobbering.");
-droption_t<uint64_t> op_astf_workaround_pc(
-    DROPTION_SCOPE_FRONTEND, "astf_workaround_pc", 0,
-    "PC to apply workaround for PC inconsistency",
-    "Allows to specify a PC after which a PC inconsistency may occur, in "
-    "which case a workaround is applied by inserting an additional Context "
-    "record into the ASTF stream. Use carefully.");
 droption_t<bool> op_astf_max_compression(
     DROPTION_SCOPE_FRONTEND, "astf_max_compression", false, "Use maximum compression",
     "Use slower (2-2.5x), CPU- and memory- intensive LZMA compression instead of Zlib.");

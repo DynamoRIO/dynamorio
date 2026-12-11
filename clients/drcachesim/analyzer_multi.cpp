@@ -287,7 +287,6 @@ analyzer_multi_t::create_analysis_tool_from_options(const std::string &tool)
     } else if (tool == ASTF_WRITER) {
         return astf_writer_create(op_cpu_scheduling.get_value(), op_num_cores.get_value(),
                                   op_skip_refs.get_value(), op_sim_refs.get_value(),
-                                  op_astf_workaround_pc.get_value(),
                                   op_verbose.get_value(),
                                   op_astf_max_compression.get_value());
 #endif

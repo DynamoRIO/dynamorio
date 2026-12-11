@@ -157,8 +157,7 @@ public:
 std::unordered_map<ssize_t, std::vector<astf_record>>
 process_trace(const std::vector<memref_t> &memrefs, uint64_t skip_refs = 0,
               uint64_t sim_refs = 0, unsigned int num_cores = 4,
-              bool cpu_scheduling = true, uint64_t workaround_pc = 0,
-              bool assert_on_error = true)
+              bool cpu_scheduling = true, bool assert_on_error = true)
 {
     // All produced traces will be collected into this container.
     std::unordered_map<ssize_t, std::vector<astf_record>> traces;
@@ -169,7 +168,7 @@ process_trace(const std::vector<memref_t> &memrefs, uint64_t skip_refs = 0,
 
     { // force astf_writer destructor to be called before we return traces.
         astf_writer_t astf_writer(cpu_scheduling, num_cores, skip_refs,
-                                  sim_refs > 0 ? sim_refs : memrefs.size(), workaround_pc,
+                                  sim_refs > 0 ? sim_refs : memrefs.size(),
                                   /*verbose=*/1, /*max_compression=*/false,
                                   std::move(create_sink));
 
@@ -1700,81 +1699,6 @@ test_cores_param(void *drcontext)
     instrlist_clear_and_destroy(drcontext, ilist);
 }
 
-void
-test_astf_workaround_pc_param(void *drcontext)
-{
-    // Create a trace of a few instructions and then modify the PC of
-    // an instruction to be non-contiguous. Check that the memref
-    // is rejected by astf_writer but accepted when the workaround_pc
-    // parameter is used.
-    const addr_t BASE_ADDR = 0x80000000;
-    const uint64 time = 1000;
-    const uint64 vl_bytes = 16; // Claim a vector length of 16-bytes.
-    const uint64 cpuid = 1;
-
-    const auto w0 = opnd_create_reg(DR_REG_W0);
-    const auto w1 = opnd_create_reg(DR_REG_W1);
-    const auto w2 = opnd_create_reg(DR_REG_W2);
-    const auto w3 = opnd_create_reg(DR_REG_W3);
-
-    auto add1 = INSTR_CREATE_add(drcontext, w0, w1, w2);
-    auto add2 = INSTR_CREATE_add(drcontext, w1, w2, w3);
-    auto ilist = instrlist_create(drcontext);
-    instrlist_append(ilist, add1);
-    instrlist_append(ilist, add2);
-
-    auto memref_setup = generate_markers(cpuid, time, vl_bytes);
-    append_refs(memref_setup,
-                { { gen_instr(THREAD0), add1 },
-                  { gen_instr(THREAD0), add2 },
-                  { gen_exit(THREAD0), nullptr } });
-
-    auto memrefs = add_encodings_to_memrefs(ilist, memref_setup, BASE_ADDR, false, true);
-
-    // update the second instruction to have an invalid PC
-    auto &memref = memrefs[8];
-    ASSERT_EQ(type_is_instr(memref.instr.type), true);
-
-    memref.instr.addr -= 4;
-
-    const auto traces = process_trace(
-        memrefs, /*skip_refs=*/0, /*sim_refs=*/0, /*num_cores=*/4,
-        /*cpu_scheduling=*/true, /*workaround_pc=*/0, /*assert_on_error=*/false);
-    ASSERT_EQ(traces.size(), 1);
-
-    const auto trace = traces.at(cpuid);
-    // The output does not contain any instructions.
-    const std::vector<astf_rectype> expected = { ASTF_REC_TIMESTAMP, ASTF_REC_CONTEXT };
-
-    ASSERT_EQ(trace.size(), expected.size());
-
-    for (size_t i = 0; i < expected.size(); ++i) {
-        ASSERT_EQ(trace[i].generic.type, expected[i]);
-    }
-
-    // Now set workaround_pc so that astf_writer allows the non-contiguous PC.
-    const auto new_traces =
-        process_trace(memrefs, /*skip_refs=*/0, /*sim_refs=*/0, /*num_cores=*/4,
-                      /*cpu_scheduling=*/true, /*workaround_pc=*/memref.instr.addr,
-                      /*assert_on_error=*/false);
-    ASSERT_EQ(new_traces.size(), 1);
-
-    const auto new_trace = new_traces.at(cpuid);
-    const std::vector<astf_rectype> new_expected = {
-        // A context record is inserted where the PC discontinuity is found.
-        ASTF_REC_TIMESTAMP, ASTF_REC_CONTEXT, ASTF_REC_INSTR, ASTF_REC_CONTEXT,
-        ASTF_REC_INSTR
-    };
-
-    ASSERT_EQ(new_trace.size(), new_expected.size());
-
-    for (size_t i = 0; i < new_expected.size(); ++i) {
-        ASSERT_EQ(new_trace[i].generic.type, new_expected[i]);
-    }
-
-    instrlist_clear_and_destroy(drcontext, ilist);
-}
-
 } // anonymous namespace
 
 int
@@ -1797,7 +1721,6 @@ test_main(int argc, const char *argv[])
     test_sve_scatter_gather(drcontext);
     test_skip_refs(drcontext);
     test_cores_param(drcontext);
-    test_astf_workaround_pc_param(drcontext);
 
     std::cerr << "astf_writer_test passed\n";
     return 0;

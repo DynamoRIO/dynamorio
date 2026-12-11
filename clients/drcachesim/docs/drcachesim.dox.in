@@ -1049,15 +1049,6 @@ slower (2-2.5x), CPU- and memory- intensive LZMA compression instead of Zlib,
 which can be useful when tight on disk space (but can consume up to 1GB/CPU of
 memory for writing a trace).
 
-The astf_writer has an option -astf_workaround_pc. This option should be combined
-with a 64 bit program counter and allows repeated PC discontinuities in a trace
-that happen at the same PC to be worked around. When a PC has been specified with
-that option, if a discontinuity happens at that PC, the astf_writer will insert
-an additional context record to reset the PC flow. This option should be used
-carefully, and only when this issue occurs only a handful of times in a trace, as
-it is not actually solving the problem, it is simply to force a compliant ASTF
-stream.
-
 The astf_writer implementation contains several configurable workarounds for
 other issues which have been encountered in the past when converting drmemtrace
 traces to ASTF. These workarounds can be configured by \#define's in the
