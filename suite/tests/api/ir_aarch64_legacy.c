@@ -5462,6 +5462,85 @@ test_opnd(void *dc)
     ASSERT(opnd_get_reg(instr_get_src(instr, 1)) == DR_REG_W1);
     instr_destroy(dc, instr);
 
+    /* Ensure pre_index is preserved by opnd_replace_reg() and
+     * opnd_replace_reg_resize() for both signed-offset (pre_index == true) and
+     * post-indexed (pre_index == false) zero-offset mem7 operands.
+     */
+    op = opnd_create_base_disp(DR_REG_X28, DR_REG_NULL, 0, 0, OPSZ_16);
+    found = opnd_replace_reg(&op, DR_REG_X28, DR_REG_X3);
+    ASSERT(found);
+    instr =
+        INSTR_CREATE_ldp(dc, opnd_create_reg(DR_REG_X0), opnd_create_reg(DR_REG_X1), op);
+    test_instr_encoding(dc, OP_ldp, instr);
+
+    instr =
+        INSTR_CREATE_ldp(dc, opnd_create_reg(DR_REG_X0), opnd_create_reg(DR_REG_X1),
+                         opnd_create_base_disp(DR_REG_X28, DR_REG_NULL, 0, 0, OPSZ_16));
+    found = instr_replace_reg_resize(instr, DR_REG_X28, DR_REG_X3);
+    ASSERT(found);
+    test_instr_encoding(dc, OP_ldp, instr);
+
+    /* Capture the reference post-indexed encoding so we verify pre_index == false
+     * is preserved (if pre_index were flipped to true, test_instr_encoding() would
+     * silently encode and round-trip the pre-indexed OP_ldp form instead).
+     */
+    byte expected_postindex[4];
+    instr = INSTR_CREATE_ldp_imm_postindex(dc, opnd_create_reg(DR_REG_X0),
+                                           opnd_create_reg(DR_REG_X1),
+                                           opnd_create_reg(DR_REG_X3), 0);
+    byte *pc = instr_encode(dc, instr, expected_postindex);
+    ASSERT(pc == expected_postindex + sizeof(expected_postindex));
+    instr_destroy(dc, instr);
+
+    instr = INSTR_CREATE_ldp_imm_postindex(dc, opnd_create_reg(DR_REG_X0),
+                                           opnd_create_reg(DR_REG_X1),
+                                           opnd_create_reg(DR_REG_X28), 0);
+    op = instr_get_src(instr, 0);
+    found = opnd_replace_reg(&op, DR_REG_X28, DR_REG_X3);
+    ASSERT(found);
+    instr_set_src(instr, 0, op);
+    instr_set_src(instr, 1, opnd_create_reg(DR_REG_X3));
+    instr_set_dst(instr, 2, opnd_create_reg(DR_REG_X3));
+    test_instr_encoding(dc, OP_ldp, instr);
+    ASSERT(memcmp(buf, expected_postindex, sizeof(expected_postindex)) == 0);
+
+    instr = INSTR_CREATE_ldp_imm_postindex(dc, opnd_create_reg(DR_REG_X0),
+                                           opnd_create_reg(DR_REG_X1),
+                                           opnd_create_reg(DR_REG_X28), 0);
+    found = instr_replace_reg_resize(instr, DR_REG_X28, DR_REG_X3);
+    ASSERT(found);
+    test_instr_encoding(dc, OP_ldp, instr);
+    ASSERT(memcmp(buf, expected_postindex, sizeof(expected_postindex)) == 0);
+
+    /* Ensure custom shift and SVE vector element_size are preserved by
+     * opnd_replace_reg() and opnd_replace_reg_resize().
+     */
+    op = opnd_create_base_disp_shift_aarch64(DR_REG_X7, DR_REG_X4, DR_EXTEND_UXTW, true,
+                                             0, 0, OPSZ_8, 2);
+    found = opnd_replace_reg(&op, DR_REG_X4, DR_REG_X1);
+    ASSERT(found);
+    extend = opnd_get_index_extend(op, &scaled, &amount);
+    ASSERT(extend == DR_EXTEND_UXTW && scaled && amount == 2);
+    found = opnd_replace_reg_resize(&op, DR_REG_X1, DR_REG_X2);
+    ASSERT(found);
+    extend = opnd_get_index_extend(op, &scaled, &amount);
+    ASSERT(extend == DR_EXTEND_UXTW && scaled && amount == 2);
+
+    op = opnd_create_vector_base_disp_aarch64(DR_REG_X7, DR_REG_Z4, OPSZ_8,
+                                              DR_EXTEND_UXTX, true, 0, 0, OPSZ_8, 2);
+    found = opnd_replace_reg(&op, DR_REG_X7, DR_REG_X1);
+    ASSERT(found);
+    ASSERT(opnd_get_base(op) == DR_REG_X1);
+    ASSERT(opnd_get_vector_element_size(op) == OPSZ_8);
+    extend = opnd_get_index_extend(op, &scaled, &amount);
+    ASSERT(extend == DR_EXTEND_UXTX && scaled && amount == 2);
+    found = opnd_replace_reg_resize(&op, DR_REG_X1, DR_REG_X2);
+    ASSERT(found);
+    ASSERT(opnd_get_base(op) == DR_REG_X2);
+    ASSERT(opnd_get_vector_element_size(op) == OPSZ_8);
+    extend = opnd_get_index_extend(op, &scaled, &amount);
+    ASSERT(extend == DR_EXTEND_UXTX && scaled && amount == 2);
+
     /* Test reg corner cases. */
     ASSERT(reg_to_pointer_sized(DR_REG_WZR) == DR_REG_XZR);
     ASSERT(reg_32_to_64(DR_REG_WZR) == DR_REG_XZR);
