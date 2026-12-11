@@ -1918,6 +1918,9 @@ raw2trace_t::append_bb_entries(raw2trace_thread_data_t *tdata,
             if (TESTANY(OFFLINE_FILE_TYPE_SYSCALL_NUMBERS, tdata->file_type)) {
                 const offline_entry_t *entry = get_next_entry(tdata);
                 if (entry->timestamp.type == OFFLINE_TYPE_TIMESTAMP) {
+                    // We are dropping this timestamp, so it must not remain cached
+                    // as the next buffer timestamp.
+                    tdata->next_buffer_timestamp_us = 0;
                     entry = get_next_entry(tdata);
                     if (is_marker_type(entry, TRACE_MARKER_TYPE_CPU_ID)) {
                         entry = get_next_entry(tdata);
@@ -3900,6 +3903,12 @@ raw2trace_t::read_v2p_file()
     if (!*v2p_file_)
         return "Failed to read v2p stream";
 
+    // Upper bound on the number of pages covered by one event, used to reject
+    // corrupt logs. A single mapping event covers at most one huge page: this bound
+    // is the number of base pages in the largest huge pages on x86-64 and AArch64
+    // (a 1GB huge page of 4KB base pages or a 16GB huge page of 64KB base pages).
+    static constexpr uint64_t MAX_EVENT_PAGE_COUNT = 1ULL << 18;
+
     // Read binary tracefs events and verify the trailing V2P_TRACEFS_EVENT_END
     // sentinel so truncated logs produce a warning.
     bool saw_end = false;
@@ -3910,6 +3919,10 @@ raw2trace_t::read_v2p_file()
             if (ev.page_count == 0) {
                 return "Invalid V2P_TRACEFS_EVENT_MAP entry with page count of 0 in v2p "
                        "stream";
+            }
+            if (ev.page_count > MAX_EVENT_PAGE_COUNT) {
+                return "Invalid V2P_TRACEFS_EVENT_MAP entry with page count of " +
+                    std::to_string(ev.page_count) + " in v2p stream";
             }
             v2p_tracefs_events_.push_back(ev);
             break;
