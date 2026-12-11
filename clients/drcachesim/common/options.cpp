@@ -574,8 +574,8 @@ droption_t<std::string>
             "Specifies which trace analysis tool(s) to run.  Multiple tools "
             "can be specified, separated by a colon (\":\").",
             "Predefined types: " CPU_CACHE ", " MISS_ANALYZER ", " TLB ", " REUSE_DIST
-            ", " REUSE_TIME ", " HISTOGRAM ", " BASIC_COUNTS ", " ASTF_WRITER
-            ", " INVARIANT_CHECKER ", " SCHEDULE_STATS ", or " RECORD_FILTER
+            ", " REUSE_TIME ", " HISTOGRAM ", " BASIC_COUNTS ", " INVARIANT_CHECKER
+            ", " SCHEDULE_STATS ", " RECORD_FILTER ", or " ASTF_WRITER
             ". The " RECORD_FILTER " tool cannot be combined with the others "
             "as it operates on raw disk records. "
             "To invoke an external tool: specify its name as identified by a "
