@@ -300,16 +300,8 @@ jobs:
         git clone --depth=2 https://github.com/DynamoRIO/drmemory.git drmemory
         cd drmemory && git submodule update --init --recursive --depth 250 && cd ..
 
-    # i#8351: The ssciwr/doxygen-install requires unzip on the path.
-    - name: Add Git usr/bin (unzip) to PATH
-      shell: pwsh
-      run: echo "C:\Program Files\Git\usr\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-
-    # Install Doxygen.
-    - uses: ssciwr/doxygen-install@v1
-      with:
-        # TODO i#7796: Fix failures seen on Doxygen 1.16.1.
-        version: "1.14.0"
+    - name: Install doxygen
+      run: choco install doxygen.install graphviz
 
     - name: Download Packages
       shell: powershell
