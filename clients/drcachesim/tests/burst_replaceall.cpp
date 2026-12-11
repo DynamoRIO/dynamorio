@@ -181,6 +181,9 @@ handoff_cb(file_t file, void *data, size_t data_size, size_t alloc_size)
     entry->data_size = data_size;
     entry->alloc_size = alloc_size;
     drvector_append(&all_buffers, entry);
+    // Ensure drmemtrace_get_bytes_written() holds the live value and is not
+    // just updated at exit. It does not yet include this buffer though.
+    assert(drmemtrace_get_bytes_written() == bytes_written);
     bytes_written += data_size;
     drvector_unlock(&all_buffers);
     return true;
