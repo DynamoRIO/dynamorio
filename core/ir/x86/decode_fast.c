@@ -137,7 +137,7 @@ static const sbyte immed_adjustment[256] = {
 
     0, 0,  0, 0, 0, 0,  0, -2, 0,  0,  0,  0,  0,  0,  0,  0, /* C */
     0, 0,  0, 0, 0, 0,  0, 0,  0,  0,  0,  0,  0,  0,  0,  0, /* D */
-    0, 0,  0, 0, 0, 0,  0, 0,  -2, -2, -2, -2, 0,  0,  0,  0, /* E */
+    0, 0,  0, 0, 0, 0,  0, 0,  -2, -2, -2, 0,  0,  0,  0,  0, /* E */
     0, 0,  0, 0, 0, 0,  0, 0,  0,  0,  0,  0,  0,  0,  0,  0  /* F */
 };
 
@@ -161,7 +161,7 @@ static const sbyte immed_adjustment_intel64[256] = {
 
     0, 0,  0, 0, 0, 0,  0, -2, 0,  0,  0,  0,  0,  0,  0,  0, /* C */
     0, 0,  0, 0, 0, 0,  0, 0,  0,  0,  0,  0,  0,  0,  0,  0, /* D */
-    0, 0,  0, 0, 0, 0,  0, 0,  0,  0,  -2, -2, 0,  0,  0,  0, /* E */
+    0, 0,  0, 0, 0, 0,  0, 0,  0,  0,  -2, 0,  0,  0,  0,  0, /* E */
     0, 0,  0, 0, 0, 0,  0, 0,  0,  0,  0,  0,  0,  0,  0,  0  /* F */
 };
 #endif
@@ -493,11 +493,10 @@ decode_sizeof_ex(void *drcontext, byte *start_pc, int *num_prefixes, uint *rip_r
          */
         if (X64_MODE_DC(dcontext) && opc >= REX_PREFIX_BASE_OPCODE &&
             opc <= (REX_PREFIX_BASE_OPCODE | REX_PREFIX_ALL_OPFLAGS)) {
-            if (opc >= (REX_PREFIX_BASE_OPCODE | REX_PREFIX_W_OPFLAG)) {
-                qword_operands = true;
-                if (word_operands)
-                    word_operands = false; /* rex.w trumps data16 */
-            } /* else, doesn't affect instr size */
+            /* Only the last rex prefix counts, and only if it immediately
+             * precedes the opcode: the other prefix cases below reset this.
+             */
+            qword_operands = (opc >= (REX_PREFIX_BASE_OPCODE | REX_PREFIX_W_OPFLAG));
             opc = (uint) * (++pc);
             sz += 1;
         } else {
@@ -519,10 +518,12 @@ decode_sizeof_ex(void *drcontext, byte *start_pc, int *num_prefixes, uint *rip_r
             case FS_SEG_OPCODE:
             case GS_SEG_OPCODE:
             case SS_SEG_OPCODE:
+                qword_operands = false; /* rex before other prefixes is a nop */
                 opc = (uint) * (++pc);
                 sz += 1;
                 break;
             case ADDR_PREFIX_OPCODE:
+                qword_operands = false; /* rex before other prefixes is a nop */
                 addr16 = true;
                 opc = (uint) * (++pc);
                 sz += 1;
@@ -620,6 +621,8 @@ decode_sizeof_ex(void *drcontext, byte *start_pc, int *num_prefixes, uint *rip_r
             }
         }
     }
+    if (qword_operands)
+        word_operands = false; /* rex.w trumps data16 */
     if (num_prefixes != NULL)
         *num_prefixes = sz;
     if (word_operands) {
@@ -681,9 +684,10 @@ decode_sizeof_ex(void *drcontext, byte *start_pc, int *num_prefixes, uint *rip_r
 
     /* special case that doesn't fit the mold (of course one had to exist) */
     reg_opcode = (byte)(((*(pc + 1)) & 0x38) >> 3);
-    if (opc == 0xf6 && reg_opcode == 0) {
+    /* /1 is an alias of TEST /0 and also takes an immediate. */
+    if (opc == 0xf6 && reg_opcode <= 1) {
         sz += 1; /* TEST Eb,ib -- add size of immediate */
-    } else if (opc == 0xf7 && reg_opcode == 0) {
+    } else if (opc == 0xf7 && reg_opcode <= 1) {
         if (word_operands)
             sz += 2; /* TEST Ew,iw -- add size of immediate */
         else

@@ -2355,10 +2355,15 @@ opnd_compute_address_helper(opnd_t opnd, priv_mcontext_t *mc, ptr_int_t scaled_i
     }
 #if defined(X64) || defined(ARM)
     if (IF_X64(opnd_is_abs_addr(opnd) ||) opnd_is_rel_addr(opnd)) {
-        return (app_pc)opnd_get_addr(opnd) + (ptr_uint_t)seg_base;
+        app_pc abs = (app_pc)opnd_get_addr(opnd);
+#    if defined(X86) && defined(X64)
+        /* An addr32 absolute address is zero-extended, not sign-extended. */
+        if (opnd_is_base_disp(opnd) && opnd_is_disp_short_addr(opnd))
+            abs = (app_pc)(ptr_uint_t)(uint)(ptr_uint_t)abs;
+#    endif
+        return abs + (ptr_uint_t)seg_base;
     }
 #endif
-    addr = seg_base;
     base = opnd_get_base(opnd);
     disp = opnd_get_disp(opnd);
     d_r_logopnd(get_thread_private_dcontext(), 4, opnd, "opnd_compute_address for");
@@ -2368,7 +2373,17 @@ opnd_compute_address_helper(opnd_t opnd, priv_mcontext_t *mc, ptr_int_t scaled_i
     LOG(THREAD_GET, LOG_ALL, 4, "\tindex,scale => " PFX "\n", addr);
     addr += disp;
     LOG(THREAD_GET, LOG_ALL, 4, "\tdisp => " PFX "\n", addr);
-    return addr;
+#if defined(X86) && defined(X64)
+    /* With a 32-bit address size the effective address wraps at 4GB and is
+     * zero-extended; the segment base is added afterwards.
+     */
+    if ((base != REG_NULL && reg_get_size(base) == OPSZ_4) ||
+        (opnd_get_index(opnd) != REG_NULL && reg_get_size(opnd_get_index(opnd)) == OPSZ_4) ||
+        (base == REG_NULL && opnd_get_index(opnd) == REG_NULL &&
+         opnd_is_disp_short_addr(opnd)))
+        addr = (app_pc)(ptr_uint_t)(uint)(ptr_uint_t)addr;
+#endif
+    return seg_base + (ptr_uint_t)addr;
 }
 
 /* Returns the effective address of opnd, computed using the passed-in
