@@ -1,5 +1,5 @@
 # **********************************************************
-# Copyright (c) 2020-2021 Google, Inc.   All rights reserved.
+# Copyright (c) 2020-2026 Google, Inc.   All rights reserved.
 # Copyright (c) 2018-2024 Arm Limited    All rights reserved.
 # **********************************************************
 

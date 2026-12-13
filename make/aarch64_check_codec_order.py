@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 # **********************************************************
+# Copyright (c) 2026 Google, LLC         All rights reserved.
 # Copyright (c) 2022-2024 Arm Limited    All rights reserved.
 # **********************************************************
 
