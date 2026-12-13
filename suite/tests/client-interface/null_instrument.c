@@ -51,7 +51,17 @@ main(void)
 {
     int i;
     int sum = 0;
+
+    /* A native DLL's last error must survive the return to instrumented code. */
+    IF_WINDOWS(SetLastError(ERROR_INVALID_DATA));
     appdll_print(bar);
+#ifdef WINDOWS
+    DWORD error = GetLastError();
+    if (error != ERROR_FILE_NOT_FOUND) {
+        print("Unexpected last error %lu after appdll_print\n", error);
+        return 1;
+    }
+#endif
 
     /* This loop should get traced out. */
     for (i = 0; i < ITERS; i++) {
