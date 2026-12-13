@@ -29,7 +29,6 @@
 # DAMAGE.
 
 # Data read by "codec.py" and used to generate some C source files.
-# After changing this file, run "codec.py" in this directory.
 
 # Text from '#' to the end of the line is a comment.
 
@@ -62,7 +61,7 @@
 
 # The syntax here is: pattern nzcv_flag enum feature opcode opndtype* : opndtype*
 
-# Each pattern consists of '0', '1' and 'x'. Patterns must not overlap.
+# Each pattern consists of '0', '1', 'x' and '^'. Patterns must not overlap.
 # The opndtypes before/after the ':' correspond to destination/source operands.
 # Each 'x' bit must be handled by at least one of the listed opndtypes.
 # If several operands handle the same 'x' bit then the automatically generated
@@ -72,7 +71,7 @@
 # codec may then use these flags to generate extra code for that operand
 # or for the instruction it is a part of. This is to allow certain properties
 # to be set on the instr without having to use a custom encode/decode function
-# as well as well as reducing the need for special operand encoders/decoders if
+# as well as reducing the need for special operand encoders/decoders if
 # only a flag needs to be set or similar. Multiple flags can be supported like
 # p10.gov.scatter
 
@@ -84,7 +83,7 @@
 # done with the approval of active maintainers and for a good reason
 # as this breaks backwards compatibility.
 
-# Alternative syntax: pattern enum feature opcode opndset
+# Alternative syntax: pattern nzcv_flag enum feature opcode opndset
 
 # This alternative is used when there is a pair of encoder/decoder functions,
 # {de,en}code_opnds_OPNDSET in "codec.c", that handles all the operands together.

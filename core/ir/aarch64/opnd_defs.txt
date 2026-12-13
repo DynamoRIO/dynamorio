@@ -29,7 +29,6 @@
 # DAMAGE.
 
 # Data read by "codec.py" and used to generate some C source files.
-# After changing this file, run "codec.py" in this directory.
 
 # Text from '#' to the end of the line is a comment.
 

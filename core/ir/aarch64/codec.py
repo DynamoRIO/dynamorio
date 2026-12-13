@@ -40,7 +40,8 @@
 # opcode_names.h
 # opcode_api.h
 # opcode_opnd_pairs.h
-# isa_feature.h
+# isa_features.h
+# isa_feature_names.h
 # It is automatically run by cmake when opnd_defs.txt or codec_<version>.txt
 # change.
 
@@ -91,7 +92,7 @@ class Pattern:
         self.opcode_bits = opcode_bits
         self.opnd_bits = opnd_bits
         # High soft bits are bits that are allowed to vary by the spec but
-        # default to 1.They are represented by ^ in codec.txt
+        # default to 1. They are represented by ^ in codec_<version>.txt.
         self.high_soft_bits = high_soft_bits
         self.opcode = opcode
         self.opndset = opndset
@@ -657,7 +658,7 @@ def read_codec_file(path):
                 if not line:
                     continue
                 if re.match(r'^[01x\^]{32} +[n|r|w|rw|wr|er|ew]+ +[0-9]+ +[a-zA-Z0-9]* +[a-zA-Z_0-9][a-zA-Z_0-9 \.]*:[a-zA-Z_0-9 \.]*$', line):
-                    # Syntax: pattern opcode opndtype* : opndtype*
+                    # Syntax: pattern nzcv_flag enum feature opcode opndtype* : opndtype*
                     pattern, nzcv_rw_flag, enum, feat, opcode, args = line.split(None, 5)
                     dsts, srcs = [a.split() for a in args.split(':')]
                     opcode_bits = int(re.sub(r'[\^x]', '0', pattern), 2)
@@ -667,7 +668,7 @@ def read_codec_file(path):
                     opc_props[opcode] = Opcode(opcode, nzcv_rw_flag, feat)
                     continue
                 if re.match(r'^[01x\^]{32} +[n|r|w|rw|wr|er|ew]+ +[0-9]+ +[a-zA-Z0-9]* +[a-zA-Z_0-9]+ +[a-zA-Z_0-9]+', line):
-                    # Syntax: pattern opcode opndset
+                    # Syntax: pattern nzcv_flag enum feature opcode opndset
                     pattern, nzcv_rw_flag, enum, feat, opcode, opndset = line.split()
                     opcode_bits = int(re.sub('x', '0', pattern), 2)
                     opnd_bits = int(re.sub('x', '1', re.sub('1', '0', pattern)), 2)
@@ -765,10 +766,10 @@ def main():
     output_dir = sys.argv[2]
 
     # The Arm AArch64's architecture versions supported by the DynamoRIO codec.
-    # Currently, v8.0 is fully supported, while v8.1, v8.2, v8.3, v8.4, SVE,
-    # and SVE2 are partially supported. The null terminator element at the end
-    # is required by some generator functions to correctly generate links
-    # between each version's decode/encode logic.
+    # Currently, v8.0 is fully supported, while v8.1, v8.2, v8.3, v8.4, v8.5,
+    # v8.7, SVE, and SVE2 are partially supported. The null terminator element
+    # at the end is required by some generator functions to correctly generate
+    # links between each version's decode/encode logic.
     isa_versions = ['v80', 'v81', 'v82', 'v83', 'v84', 'v85', 'v87', 'sve', 'sve2', '']
 
     # Read the instruction operand definitions. Used by the codec when
