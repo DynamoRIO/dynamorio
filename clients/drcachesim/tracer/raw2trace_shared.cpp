@@ -645,7 +645,8 @@ ir_utils_t::instr_to_instr_type(instr_t *instr, bool repstr_expanded)
 
 std::string
 virtual2physical_injector_t::process_record(
-    const trace_entry_t &record, std::vector<trace_entry_t> &translations_to_add)
+    const trace_entry_t &record, std::vector<trace_entry_t> &translations_to_add,
+    const trace_entry_t * /*buf_end*/, const trace_entry_t ** /*v2p_insertion_point*/)
 {
     // First, update our permanent information.
     if (record.type == TRACE_TYPE_MARKER) {
@@ -655,7 +656,7 @@ virtual2physical_injector_t::process_record(
             last_physical_page_ = ALIGN_BACKWARD(record.addr, page_size_);
         } else if (record.size == TRACE_MARKER_TYPE_PHYSICAL_ADDRESS_NOT_AVAILABLE) {
             uint64_t page_start = ALIGN_BACKWARD(record.addr, page_size_);
-            current_page_table_[page_start] = NO_PHYS_SENTINEL;
+            v2p_[page_start] = NO_PHYS_SENTINEL;
             pages_marked_in_chunk_.insert(page_start);
         } else if (record.size == TRACE_MARKER_TYPE_VIRTUAL_ADDRESS) {
             if (last_physical_page_ == INVALID_PHYSICAL_PAGE) {
@@ -663,7 +664,7 @@ virtual2physical_injector_t::process_record(
                     std::to_string(record.addr);
             }
             uint64_t page_start = ALIGN_BACKWARD(record.addr, page_size_);
-            current_page_table_[page_start] = last_physical_page_;
+            v2p_[page_start] = last_physical_page_;
             pages_marked_in_chunk_.insert(page_start);
             last_physical_page_ = INVALID_PHYSICAL_PAGE;
         }
@@ -682,8 +683,8 @@ virtual2physical_injector_t::process_record(
         // Already locally added.
         return "";
     }
-    auto it = current_page_table_.find(page_start);
-    if (it == current_page_table_.end()) {
+    auto it = v2p_.find(page_start);
+    if (it == v2p_.end()) {
         return "Missing physical address for " + std::to_string(page_start) + " type " +
             std::to_string(record.type) + " size " + std::to_string(record.size);
     }

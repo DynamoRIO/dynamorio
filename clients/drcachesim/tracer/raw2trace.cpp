@@ -3945,28 +3945,26 @@ raw2trace_t::read_v2p_file()
  * occurred. We bound event placement using two rules:
  *
  * 1. Unmapped pages (first-touch demand faults): When an instruction inside [t1, t2]
- *    accesses a virtual page missing from current_page_table_ (assuming no illegal
- *    accesses to unmapped memory), that access bounds the latest point at which the
- *    page's mapping could have been established. When such a miss happens, we read
- *    ahead on demand in the thread's raw stream to find the next buffer timestamp t2
- *    (next_buffer_timestamp_us) rather than pre-scanning every buffer upfront, and look
- *    for the next v2p event covering that page with timestamp_us <= t2 (with some
- *    tolerance for clock-jitter matching NEGATIVE_TIME_CORRECT_THRESHOLD_US). Because
- *    v2p_tracefs_events_ is globally sorted by timestamp, if such a v2p event exists at
- *    index i, every unapplied mapping event before i happened even earlier. We
- *    therefore immediately apply all unapplied events from event_idx_ up through i to
- *    current_page_table_ and advance event_idx_ to i + 1. If there is no v2p event
- *    before t2 that covers this page, we record a non-page-aligned sentinel in
- *    current_page_table_, mark the page in pages_marked_in_chunk_, and emit
+ *    accesses a virtual page missing from v2p_ (assuming no illegal accesses to unmapped
+ *    memory), that access bounds the latest point at which the page's mapping could have
+ *    been established. When such a miss happens, we read ahead on demand in the thread's
+ *    raw stream to find the next buffer timestamp t2 (next_buffer_timestamp_us) rather
+ *    than pre-scanning every buffer upfront, and look for the next v2p event covering
+ *    that page with timestamp_us <= t2 (with some tolerance for clock-jitter matching
+ *    NEGATIVE_TIME_CORRECT_THRESHOLD_US). Because v2p_tracefs_events_ is globally sorted
+ *    by timestamp, if such a v2p event exists at index i, every unapplied mapping event
+ *    before i happened even earlier. We therefore immediately apply all unapplied events
+ *    from event_idx_ up through i to v2p_ and advance event_idx_ to i + 1. If there is no
+ *    v2p event before t2 that covers this page, we record a non-page-aligned sentinel in
+ *    v2p_, mark the page in pages_marked_in_chunk_, and emit
  *    TRACE_MARKER_TYPE_PHYSICAL_ADDRESS_NOT_AVAILABLE once per chunk until a later v2p
  *    event establishes a mapping for that page.
  *
  * 2. Already-mapped pages (background Transparent Huge Page collapses and
- *    Copy-on-Write faults): When crossing t1, we advance current_page_table_ through all
- *    mapping events with timestamp_us <= t1. Any mid-buffer remapping of a virtual page
- *    already present in current_page_table_ (t1 < timestamp_us <= t2) is applied when we
- *    reach t2 at the end of that buffer (unless an unmapped page fault above forces us
- *    to advance past it sooner).
+ *    Copy-on-Write faults): When crossing t1, we advance v2p_ through all mapping events
+ *    with timestamp_us <= t1. Any mid-buffer remapping of a virtual page already present
+ *    in v2p_ (t1 < timestamp_us <= t2) is applied when we reach t2 at the end of that
+ *    buffer (unless an unmapped page fault above forces us to advance past it sooner).
  *
  *    The maximum drift in when a v2p event occurs and when it is placed in the trace is
  *    the time it took to collect one trace buffer, so this algorithm works well when a
@@ -3981,8 +3979,8 @@ raw2trace_t::read_v2p_file()
 
 // Subclass of virtual2physical_injector_t that reconstructs virtual-to-physical markers
 // from raw2trace_t::v2p_tracefs_events_ instead of repeating raw -use_physical markers.
-// Updates current_page_table_ from timestamped kernel events and delegates marker
-// emission (and TRACE_MARKER_TYPE_PAGE_SIZE handling) to the parent class.
+// Updates v2p_ from timestamped kernel events and delegates marker emission (and
+// TRACE_MARKER_TYPE_PAGE_SIZE handling) to the parent class.
 class raw2trace_t::v2p_tracefs_injector_t : public virtual2physical_injector_t {
 public:
     v2p_tracefs_injector_t(raw2trace_t *raw2trace, raw2trace_thread_data_t *tdata)
@@ -3994,56 +3992,60 @@ public:
         start_new_chunk();
     }
 
-    using virtual2physical_injector_t::process_record;
-
     // Processes one outgoing trace record: updates timestamps and held-back instruction
-    // prefixes, advances current_page_table_ through v2p_tracefs_events_, resolves any
-    // unmapped page(s) via lookahead in [&record + 1, buf_end), and delegates marker
-    // emission to virtual2physical_injector_t::process_record(). Sets
-    // *v2p_insertion_point to the start of the instruction group (or &record) before
-    // which any returned translation markers should be written.
+    // prefixes, advances v2p_ through v2p_tracefs_events_, resolves any unmapped page(s)
+    // via lookahead in [&record + 1, buf_end), and delegates marker emission to
+    // virtual2physical_injector_t::process_record(). When v2p_insertion_point is
+    // non-null, sets *v2p_insertion_point to the start of the instruction group (or
+    // &record) before which any returned translation markers should be written.
     std::string
     process_record(const trace_entry_t &record,
                    std::vector<trace_entry_t> &translations_to_add,
-                   const trace_entry_t *buf_end,
-                   const trace_entry_t **v2p_insertion_point)
+                   const trace_entry_t *buf_end = nullptr,
+                   const trace_entry_t **v2p_insertion_point = nullptr) override
     {
-        // Only address-carrying instruction fetches (excluding zero-size PC-only
-        // i-filtered instructions) and data memrefs need markers; initial header
-        // entries such as HEADER, THREAD, PID, and PAGE_SIZE return early before
-        // page_size_ is needed.
         trace_type_t type = static_cast<trace_type_t>(record.type);
-        if (!type_has_address(type) || (type_is_instr(type) && record.size == 0)) {
-            // Defer pre-instruction encoding and branch-target prefix entries. Hold back
-            // [ENCODING*, BRANCH_TARGET?] prefixes in instr_prefix_start_ so translation
-            // markers are emitted before the whole instruction group rather than
-            // splitting it.
-            if (type == TRACE_TYPE_ENCODING ||
-                (type == TRACE_TYPE_MARKER &&
-                 record.size == TRACE_MARKER_TYPE_BRANCH_TARGET)) {
-                if (instr_prefix_start_ == nullptr)
-                    instr_prefix_start_ = &record;
-                // Do not keep a pointer into this buffer past its end.
-                if (&record + 1 == buf_end)
-                    instr_prefix_start_ = nullptr;
-                return "";
-            }
-            instr_prefix_start_ = nullptr;
-            if (type == TRACE_TYPE_MARKER && record.size == TRACE_MARKER_TYPE_TIMESTAMP &&
-                record.addr > tdata_->last_timestamp_) {
-                tdata_->last_timestamp_ = record.addr;
-            }
+        // Defer pre-instruction encoding and branch-target prefix entries. Hold back
+        // [ENCODING*, BRANCH_TARGET?] prefixes in instr_prefix_start_ so translation
+        // markers are emitted before the whole instruction group rather than
+        // splitting it.
+        if (type == TRACE_TYPE_ENCODING ||
+            (type == TRACE_TYPE_MARKER &&
+             record.size == TRACE_MARKER_TYPE_BRANCH_TARGET)) {
+            if (instr_prefix_start_ == nullptr)
+                instr_prefix_start_ = &record;
+            // Do not keep a pointer into this buffer past its end.
+            if (buf_end != nullptr && &record + 1 == buf_end)
+                instr_prefix_start_ = nullptr;
             return "";
         }
 
-        if (page_size_ == 0 || !IS_POWER_OF_2(page_size_)) {
-            instr_prefix_start_ = nullptr;
-            return "Missing or invalid page size marker for v2p reconstruction";
-        }
-
-        *v2p_insertion_point =
+        const trace_entry_t *insertion_point =
             instr_prefix_start_ != nullptr ? instr_prefix_start_ : &record;
         instr_prefix_start_ = nullptr;
+
+        if (type == TRACE_TYPE_MARKER && record.size == TRACE_MARKER_TYPE_TIMESTAMP) {
+            if (record.addr > tdata_->last_timestamp_)
+                tdata_->last_timestamp_ = record.addr;
+            return "";
+        }
+        if (type == TRACE_TYPE_MARKER && record.size == TRACE_MARKER_TYPE_PAGE_SIZE) {
+            return virtual2physical_injector_t::process_record(record,
+                                                               translations_to_add);
+        }
+
+        // Only address-carrying instruction fetches (excluding zero-size PC-only
+        // i-filtered instructions) and data memrefs need markers. Initial header
+        // entries such as HEADER, THREAD, and PID return early before page_size_ is
+        // needed.
+        if (!type_has_address(type) || (type_is_instr(type) && record.size == 0))
+            return "";
+
+        if (page_size_ == 0 || !IS_POWER_OF_2(page_size_))
+            return "Missing or invalid page size marker for v2p reconstruction";
+
+        if (v2p_insertion_point != nullptr)
+            *v2p_insertion_point = insertion_point;
 
         // Apply all mapping events up to the current trace timestamp t1.
         while (event_idx_ < raw2trace_->v2p_tracefs_events_.size() &&
@@ -4053,10 +4055,10 @@ public:
         }
 
         // Collect markers for the base address and any additional spanned pages
-        // (looking up the next buffer timestamp on demand if a page misses in
-        // current_page_table_).
-        std::string error = add_translation_marker_for_addr(record, &record + 1, buf_end,
-                                                            translations_to_add);
+        // (looking up the next buffer timestamp on demand if a page misses in v2p_).
+        const trace_entry_t *lookahead_start = buf_end != nullptr ? &record + 1 : nullptr;
+        std::string error = add_translation_marker_for_addr(record, lookahead_start,
+                                                            buf_end, translations_to_add);
         if (!error.empty())
             return error;
 
@@ -4071,8 +4073,8 @@ public:
                      p += page_size_) {
                     trace_entry_t spanned = record;
                     spanned.addr = static_cast<addr_t>(p + page_size_);
-                    error = add_translation_marker_for_addr(spanned, &record + 1, buf_end,
-                                                            translations_to_add);
+                    error = add_translation_marker_for_addr(spanned, lookahead_start,
+                                                            buf_end, translations_to_add);
                     if (!error.empty())
                         return error;
                 }
@@ -4082,9 +4084,9 @@ public:
     }
 
 private:
-    // Applies all contiguous page mappings covered by event to current_page_table_ and
-    // removes any updated virtual pages from pages_marked_in_chunk_ so their new
-    // physical frame will be emitted on next access.
+    // Applies all contiguous page mappings covered by event to v2p_ and removes any
+    // updated virtual pages from pages_marked_in_chunk_ so their new physical frame
+    // will be emitted on next access.
     void
     apply_v2p_tracefs_event(const v2p_tracefs_event_t &event)
     {
@@ -4093,20 +4095,20 @@ private:
         for (uint64_t i = 0; i < event.page_count; ++i) {
             uint64_t vpage = event.vaddr + i * page_size_;
             uint64_t ppage = event.paddr + i * page_size_;
-            auto it = current_page_table_.find(vpage);
-            if (it == current_page_table_.end() || it->second != ppage) {
-                current_page_table_[vpage] = ppage;
+            auto it = v2p_.find(vpage);
+            if (it == v2p_.end() || it->second != ppage) {
+                v2p_[vpage] = ppage;
                 pages_marked_in_chunk_.erase(vpage);
             }
         }
     }
 
-    // Looks up the physical frame for record.addr in current_page_table_. Appends the
-    // corresponding translation marker(s) to translations_to_add when vpage is not yet
-    // recorded in pages_marked_in_chunk_. If no translation is found for record.addr's
-    // page in current_page_table_, we scan v2p_tracefs_events_ up to the next buffer
-    // timestamp for an event covering that page. This also allows us to apply all other
-    // not-yet-applied v2p events preceding it.
+    // Looks up the physical frame for record.addr in v2p_. Appends the corresponding
+    // translation marker(s) to translations_to_add when vpage is not yet recorded in
+    // pages_marked_in_chunk_. If no translation is found for record.addr's page in v2p_,
+    // we scan v2p_tracefs_events_ up to the next buffer timestamp for an event covering
+    // that page. This also allows us to apply all other not-yet-applied v2p events
+    // preceding it.
     std::string
     add_translation_marker_for_addr(const trace_entry_t &record,
                                     const trace_entry_t *lookahead_start,
@@ -4119,11 +4121,10 @@ private:
         if (pages_marked_in_chunk_.find(vpage) != pages_marked_in_chunk_.end())
             return "";
 
-        if (current_page_table_.find(vpage) == current_page_table_.end()) {
-            // vpage is not yet in current_page_table_: find the next v2p event covering
-            // vpage before the buffer's closing timestamp (with some tolerance for
-            // clock-jitter) and immediately apply all not-yet-applied mapping events up
-            // through that event.
+        if (v2p_.find(vpage) == v2p_.end()) {
+            // vpage is not yet in v2p_: find the next v2p event covering vpage before the
+            // buffer's closing timestamp (with some tolerance for clock-jitter) and
+            // immediately apply all not-yet-applied mapping events up through that event.
             const uint64_t next_timestamp_us = raw2trace_->get_next_buffer_timestamp(
                 tdata_, lookahead_start, lookahead_end);
             const uint64_t max_ts =
@@ -4148,7 +4149,7 @@ private:
             if (!found) {
                 // Cache the non-page-aligned sentinel so repeated accesses avoid
                 // redundant lookahead scans until a later mapping event overwrites it.
-                current_page_table_[vpage] = NO_PHYS_SENTINEL;
+                v2p_[vpage] = NO_PHYS_SENTINEL;
             }
         }
 
@@ -4269,17 +4270,10 @@ raw2trace_t::write_with_v2p_markers(raw2trace_thread_data_t *tdata,
         std::vector<trace_entry_t> translations_to_add;
         for (const trace_entry_t *it = start; it < end; ++it) {
             const trace_entry_t *v2p_insertion_point = start;
-            std::string error;
-            if (use_v2p_tracefs) {
-                // Tracefs also takes the buffer end to limit how far it looks ahead for
-                // timestamps, and returns the insertion point for the translation
-                // markers.
-                error = static_cast<v2p_tracefs_injector_t *>(tdata->v2p.get())
-                            ->process_record(*it, translations_to_add, end,
-                                             &v2p_insertion_point);
-            } else {
-                error = tdata->v2p->process_record(*it, translations_to_add);
-            }
+            // Tracefs also takes the buffer end to limit how far it looks ahead for
+            // timestamps, and returns the insertion point for the translation markers.
+            std::string error = tdata->v2p->process_record(*it, translations_to_add, end,
+                                                           &v2p_insertion_point);
             if (!error.empty()) {
                 tdata->error = "Failed to handle v2p: " + error;
                 return false;

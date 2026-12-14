@@ -530,6 +530,9 @@ public:
     instr_to_instr_type(instr_t *instr, bool repstr_expanded = false);
 };
 
+// Injects virtual-to-physical translation markers into a trace. By default,
+// remembers and repeats pre-existing v2p markers at chunk boundaries;
+// subclasses may inject markers from other sources.
 class virtual2physical_injector_t {
 public:
     virtual2physical_injector_t() = default;
@@ -541,9 +544,14 @@ public:
     // Must be passed the TRACE_MARKER_TYPE_PAGE_SIZE record in addition to all
     // TRACE_MARKER_TYPE_VIRTUAL_ADDRESS, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS*,
     // and address-carrying records.
-    std::string
+    // Optional buf_end and v2p_insertion_point may be passed by callers outputting a
+    // buffer for subclasses that perform lookahead or inline insertion; the default
+    // implementation ignores them.
+    virtual std::string
     process_record(const trace_entry_t &record,
-                   std::vector<trace_entry_t> &translations_to_add);
+                   std::vector<trace_entry_t> &translations_to_add,
+                   const trace_entry_t *buf_end = nullptr,
+                   const trace_entry_t **v2p_insertion_point = nullptr);
 
     // Commences repeating by adding markers before address-containing records.
     void
@@ -551,8 +559,8 @@ public:
 
 protected:
     // We need to permanently remember the markers the tracer added.
-    std::unordered_map<uint64_t, uint64_t> current_page_table_;
-    // Remember the page tags (virtual addresses) of the ones we've locally marked.
+    std::unordered_map<uint64_t, uint64_t> v2p_;
+    // Remember the v2p_ tags (virtual addresses) of the ones we've locally marked.
     std::unordered_set<uint64_t> pages_marked_in_chunk_;
     uint64_t page_size_ = 0;
 
