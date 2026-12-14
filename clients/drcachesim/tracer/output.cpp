@@ -152,15 +152,16 @@ count_traced_instrs(void *drcontext, uintptr_t toadd, uint64 trace_for_instrs)
 }
 
 // Does not update the local window.
-static void
+static bool
 reached_traced_instrs_threshold(void *drcontext)
 {
+    bool res = false;
     per_thread_t *data = (per_thread_t *)drmgr_get_tls_field(drcontext, tls_idx);
     dr_mutex_lock(mutex);
     if (get_local_window(data) != tracing_window.load(std::memory_order_acquire)) {
         // Another thread already changed the mode.
         dr_mutex_unlock(mutex);
-        return;
+        return res;
     }
     // We've reached the end of our window.
     // We do not attempt a proactive synchronous flush of other threads'
@@ -177,15 +178,15 @@ reached_traced_instrs_threshold(void *drcontext)
     ptr_int_t prior_window = tracing_window.fetch_add(1, std::memory_order_release);
 
     NOTIFY(0, "Hit tracing window #%zd limit: disabling tracing.\n", prior_window);
-    if (ended_tracing_func != nullptr) {
-        ended_tracing_func(tracing_func_arg);
-    }
+    // We delay calling ended_tracing_func() so it's *after* we update num_refs.
+    res = true;
     // We delay creating a new ouput dir until tracing is enabled again, to avoid
     // an empty final dir.
     DR_ASSERT(tracing_mode.load(std::memory_order_acquire) == BBDUP_MODE_TRACE);
     tracing_mode.store(BBDUP_MODE_COUNT, std::memory_order_release);
     cur_window_instr_count.store(0, std::memory_order_release);
     dr_mutex_unlock(mutex);
+    return res;
 }
 
 /***************************************************************************
@@ -1211,6 +1212,7 @@ process_and_output_buffer(void *drcontext, bool skip_size_cap, bool at_thread_ex
     byte *mem_ref, *buf_ptr;
     byte *redzone;
     bool do_write = true;
+    bool triggered_new_window = false;
     uint current_num_refs = 0;
 
     if (op_offline.get_value() && data->file == INVALID_FILE) {
@@ -1426,7 +1428,7 @@ process_and_output_buffer(void *drcontext, bool skip_size_cap, bool at_thread_ex
                 }
                 // Update the global window, but not the local so we can place the rest
                 // of this buffer into the same local window.
-                reached_traced_instrs_threshold(drcontext);
+                triggered_new_window = reached_traced_instrs_threshold(drcontext);
             }
         }
         size_t skip = 0;
@@ -1435,6 +1437,14 @@ process_and_output_buffer(void *drcontext, bool skip_size_cap, bool at_thread_ex
         }
         current_num_refs +=
             output_buffer(drcontext, data, data->buf_base + skip, buf_ptr, header_size);
+    }
+
+    if (triggered_new_window) {
+        // We delay calling ended_tracing_func() from reached_traced_instrs_threshold()
+        // so it's *after* we updated num_refs in output_buffer().
+        if (ended_tracing_func != nullptr) {
+            ended_tracing_func(tracing_func_arg);
+        }
     }
 
     if (file_ops_func.handoff_buf == NULL) {
