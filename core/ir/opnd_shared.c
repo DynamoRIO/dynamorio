@@ -761,6 +761,8 @@ opnd_create_far_base_disp_ex(reg_id_t seg, reg_id_t base_reg, reg_id_t index_reg
     opnd.value.base_disp.pre_index = true;
     opnd.value.base_disp.extend_type = DR_EXTEND_UXTX;
     opnd.value.base_disp.scaled = false;
+    opnd.value.base_disp.scaled_value = 0;
+    opnd.value.base_disp.element_size = 0;
 #elif defined(X86)
     opnd.value.base_disp.scale = (byte)scale;
     opnd.value.base_disp.encode_zero_disp = (byte)encode_zero_disp;
