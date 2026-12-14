@@ -37,6 +37,7 @@ appdll_print(void (*bar)(const char *bar_msg))
 {
     print("foo\n");
     bar("baz");
+    IF_WINDOWS(SetLastError(ERROR_FILE_NOT_FOUND));
 }
 
 EXPORT int
