@@ -1,5 +1,5 @@
 /* **********************************************************
- * Copyright (c) 2015-2025 Google, Inc.  All rights reserved.
+ * Copyright (c) 2015-2026 Google, Inc.  All rights reserved.
  * **********************************************************/
 
 /*
@@ -199,6 +199,9 @@ protected:
     virtual reader_t &
     skip_instructions_with_timestamp(uint64_t stop_instruction_count);
 
+    int
+    adjust_encoding_copy_size(size_t total_encoding_size);
+
     uint64_t cur_ref_count_ = 0;
     int64_t suppress_ref_count_ = -1;
     uint64_t cur_instr_count_ = 0;
@@ -221,6 +224,10 @@ protected:
         // don't actually need a size field at all as we could rely on the instr
         // fetch record size, but removing one byte doesn't change the struct size.
         unsigned char size = 0;
+        // As noted under the MAX_ENCODING_LENGTH define, we drop one byte under
+        // the assumption that only the REGDEPS ISA needs 16 bytes and that there
+        // the top byte is padding. That keeps this struct at 16 bytes.
+        //
         // We could try to shrink further by having a union of the 1st 8 bytes of the
         // encoding with a pointer to heap-allocated storage for >8-byte encodings: but
         // we would then actually need a size field (or some field indicating which
@@ -230,7 +237,7 @@ protected:
         // standard alignment, unless we want to pack it down to 9 which probably won't
         // save memory if the container heap-allocates into a 16-byte heap bucket
         // anyway; and we don't want the complexity of a custom allocator.
-        unsigned char bits[MAX_ENCODING_LENGTH];
+        unsigned char bits[MAX_ENCODING_LENGTH - 1];
     };
 
     std::unordered_map<addr_t, encoding_info_t> encodings_;
