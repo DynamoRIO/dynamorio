@@ -94,12 +94,13 @@ vl_bytes_to_zcr_len(uint64 vl_bytes)
 }
 
 void
-check_timestamp(const astf_record_timestamp &timestamp, uint64_t time0,
-                uint64_t time1 = 0)
+check_timestamp(const astf_record_timestamp &timestamp, uint64_t time)
 {
     ASSERT_EQ(timestamp.unit, ASTF_TIME_UNIT_USEC);
-    ASSERT_EQ(timestamp.value[0], time0);
-    ASSERT_EQ(timestamp.value[1], time1);
+    ASSERT_EQ(timestamp.value[0], time);
+    // ASTF_TIME_UNIT_USEC timestamps do not use value[1] and it should always be set to
+    // 0.
+    ASSERT_EQ(timestamp.value[1], 0);
 }
 
 void
