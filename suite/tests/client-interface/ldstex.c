@@ -499,13 +499,20 @@ GLOBAL_LABEL(FUNCNAME:)
         cbnz     w1, 6b
       7:
         stp      x28, x29, [sp, #-16]!
-        ldaxp    w2, w28, [x0] /* Test stolen reg. */
+        ldaxp    w2, w28, [x0] /* Test stolen reg as value. */
         add      w4, w2, #0x1
         add      w5, w28, #0x1
         stlxp    w28, w4, w5, [x0]
         cbnz     w28, 7b
+        mov      x28, x0
+      8:
+        ldxp     w1, w2, [x28] /* Test stolen reg as base (ldxp -> ldp). */
+        add      w1, w1, #0x1
+        add      w2, w2, #0x1
+        stxp     w3, w1, w2, [x28]
+        cbnz     w3, 8b
         ldp      x28, x29, [sp], #16
-        mov      w0, #7
+        mov      w0, #8
         ret
 #elif defined(ARM)
       1:
