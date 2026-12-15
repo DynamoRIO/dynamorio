@@ -154,14 +154,16 @@ public:
     }
 };
 
+using cpuidx_to_trace_map_t = std::unordered_map<ssize_t, std::vector<astf_record>>;
+
 // Convert a trace of drmemtrace memref_t into ASTF astf_records.
-std::unordered_map<ssize_t, std::vector<astf_record>>
+cpuidx_to_trace_map_t
 process_trace(const std::vector<memref_t> &memrefs, uint64_t skip_refs = 0,
               uint64_t sim_refs = 0, unsigned int num_cores = 4,
               bool cpu_scheduling = true, bool assert_on_error = true)
 {
     // All produced traces will be collected into this container.
-    std::unordered_map<ssize_t, std::vector<astf_record>> traces;
+    cpuidx_to_trace_map_t traces;
 
     auto create_sink = [&](ssize_t cpuidx, const char *filename, bool max_compression) {
         return std::make_unique<test_sink_t>(traces[cpuidx]);
@@ -241,11 +243,11 @@ basic_test(void *drcontext)
     const uint64 vl_bytes = 16; // Claim a vector length of 16-bytes.
     const uint64 cpuid = 1;
 
-    auto nop = XINST_CREATE_nop(drcontext);
-    auto ilist = instrlist_create(drcontext);
+    instr_t *nop = XINST_CREATE_nop(drcontext);
+    instrlist_t *ilist = instrlist_create(drcontext);
     instrlist_append(ilist, nop);
 
-    auto memref_setup = generate_headers(cpuid, time, vl_bytes);
+    std::vector<memref_with_IR_t> memref_setup = generate_headers(cpuid, time, vl_bytes);
 
     append_refs(memref_setup,
                 {
@@ -253,12 +255,12 @@ basic_test(void *drcontext)
                     { gen_exit(THREAD0), nullptr },
                 });
 
-    const auto memrefs =
+    const std::vector<memref_t> memrefs =
         add_encodings_to_memrefs(ilist, memref_setup, BASE_ADDR, false, true);
 
-    const auto traces = process_trace(memrefs);
+    const cpuidx_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
-    const auto trace = traces.at(cpuid);
+    const std::vector<astf_record> trace = traces.at(cpuid);
 
     ASSERT_EQ(trace.size(), 3);
 
@@ -269,7 +271,7 @@ basic_test(void *drcontext)
     check_context(trace[1].context, vl_bytes, THREAD0);
 
     ASSERT_EQ(trace[2].generic.type, ASTF_REC_INSTR);
-    const auto &instr = trace[2].instr;
+    const astf_record_instr &instr = trace[2].instr;
     ASSERT_EQ(instr.xattr_mode, ASTF_INSTR_XATTR_NONE);
     ASSERT_EQ(instr.ea_tagged, 0);
     ASSERT_EQ(instr.trap, 0);
@@ -300,11 +302,12 @@ trace_access(void *drcontext, instr_t *ldst, access_type_t access_type,
     const addr_t BASE_ADDR = 0x80000000;
     const uint64 cpuid = 5;
 
-    auto ilist = instrlist_create(drcontext);
+    instrlist_t *ilist = instrlist_create(drcontext);
     instrlist_append(ilist, ldst);
 
-    auto memref_setup = generate_headers(cpuid, /*time=*/TIME, /*vl_bytes=*/VL_BYTES,
-                                         /*thread=*/THREAD0, page_size);
+    std::vector<memref_with_IR_t> memref_setup =
+        generate_headers(cpuid, /*time=*/TIME, /*vl_bytes=*/VL_BYTES,
+                         /*thread=*/THREAD0, page_size);
 
     memref_setup.push_back({ gen_instr(THREAD0), ldst });
 
@@ -319,14 +322,14 @@ trace_access(void *drcontext, instr_t *ldst, access_type_t access_type,
 
     memref_setup.push_back({ gen_exit(THREAD0), nullptr });
 
-    const auto memrefs =
+    const std::vector<memref_t> memrefs =
         add_encodings_to_memrefs(ilist, memref_setup, BASE_ADDR, false, true);
 
     // Don't destroy the ldst instr so the caller can use it in asserts.
     instrlist_remove(ilist, ldst);
     instrlist_destroy(drcontext, ilist);
 
-    const auto traces = process_trace(memrefs);
+    const cpuidx_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
     return traces.at(cpuid);
 }
@@ -373,18 +376,18 @@ test_access(void *drcontext, instr_t *ldst, access_type_t access_type, uint64 si
 {
     const addr_t ACCESS_ADDR = 0xff80000100;
 
-    const auto trace =
+    const std::vector<astf_record> trace =
         trace_access(drcontext, ldst, access_type, ACCESS_ADDR, size_bytes);
 
     // Work out how many records we should expect. ASTF can only record accesses up to
     // 256-bytes. Anything larger than that gets split into multiple ranges with EXTRA_EA
     // records appended.
-    const auto num_addresses = (255 + size_bytes) / 256;
-    const auto num_extra_ea_records = num_addresses / 2;
+    const uint64 num_addresses = (255 + size_bytes) / 256;
+    const uint64 num_extra_ea_records = num_addresses / 2;
     ASSERT_EQ(trace.size(), 3 + num_extra_ea_records);
 
     ASSERT_EQ(trace[2].generic.type, ASTF_REC_INSTR);
-    const auto &instr = trace[2].instr;
+    const astf_record_instr &instr = trace[2].instr;
     ASSERT_EQ(instr.xattr_mode, ASTF_INSTR_XATTR_NONE);
     ASSERT_EQ(instr.ea_tagged, 0);
     ASSERT_EQ(instr.trap, 0);
@@ -407,19 +410,19 @@ test_access(void *drcontext, instr_t *ldst, access_type_t access_type, uint64 si
         ASSERT_EQ(instr.ea_valid, 1);
         ASSERT_EQ(instr.ea_size, 255);
 
-        auto size_remaining = size_bytes - 256;
-        auto addresses_remaining = num_addresses - 1;
-        auto addr = ACCESS_ADDR + 256;
+        uint64 size_remaining = size_bytes - 256;
+        uint64 addresses_remaining = num_addresses - 1;
+        uint64 addr = ACCESS_ADDR + 256;
         for (uint64 i = 0; i < num_extra_ea_records; i++) {
             ASSERT_EQ(trace[3 + i].generic.type, ASTF_REC_EXTRA_EA);
-            const auto &extra_ea = trace[3 + i].extra_ea;
+            const astf_record_extra_ea &extra_ea = trace[3 + i].extra_ea;
             if (addresses_remaining == 1) {
                 check_extra_ea(extra_ea, access_type, addr, size_remaining);
             } else if (addresses_remaining == 2) {
                 check_extra_ea(extra_ea, access_type, addr, 256, addr + 256,
                                size_remaining - 256, /*expect_more_addresses=*/false);
             } else {
-                const auto addr1 = addr + 256;
+                const uint64 addr1 = addr + 256;
                 check_extra_ea(extra_ea, access_type, addr, 256, addr1, 256,
                                /*expect_more_addresses=*/true);
 
@@ -436,14 +439,14 @@ test_access(void *drcontext, instr_t *ldst, access_type_t access_type, uint64 si
 void
 test_cas_accesses(void *drcontext, access_type_t access_type)
 {
-    const auto w0 = opnd_create_reg(DR_REG_W0);
-    const auto w1 = opnd_create_reg(DR_REG_W1);
-    const auto w2 = opnd_create_reg(DR_REG_W2);
-    const auto w3 = opnd_create_reg(DR_REG_W3);
-    const auto x0 = opnd_create_reg(DR_REG_X0);
-    const auto x1 = opnd_create_reg(DR_REG_X1);
-    const auto x2 = opnd_create_reg(DR_REG_X2);
-    const auto x3 = opnd_create_reg(DR_REG_X3);
+    const opnd_t w0 = opnd_create_reg(DR_REG_W0);
+    const opnd_t w1 = opnd_create_reg(DR_REG_W1);
+    const opnd_t w2 = opnd_create_reg(DR_REG_W2);
+    const opnd_t w3 = opnd_create_reg(DR_REG_W3);
+    const opnd_t x0 = opnd_create_reg(DR_REG_X0);
+    const opnd_t x1 = opnd_create_reg(DR_REG_X1);
+    const opnd_t x2 = opnd_create_reg(DR_REG_X2);
+    const opnd_t x3 = opnd_create_reg(DR_REG_X3);
 #define MEM(size) opnd_create_base_disp(DR_REG_X11, DR_REG_NULL, 0, 0, size)
 #define TEST_CAS(instr, size) test_access(drcontext, instr, access_type, size)
 
@@ -484,11 +487,11 @@ test_cas_accesses(void *drcontext, access_type_t access_type)
 void
 test_store_exclusive_accesses(void *drcontext, access_type_t access_type)
 {
-    const auto w0 = opnd_create_reg(DR_REG_W0);
-    const auto w1 = opnd_create_reg(DR_REG_W1);
-    const auto w2 = opnd_create_reg(DR_REG_W2);
-    const auto x0 = opnd_create_reg(DR_REG_X0);
-    const auto x1 = opnd_create_reg(DR_REG_X1);
+    const opnd_t w0 = opnd_create_reg(DR_REG_W0);
+    const opnd_t w1 = opnd_create_reg(DR_REG_W1);
+    const opnd_t w2 = opnd_create_reg(DR_REG_W2);
+    const opnd_t x0 = opnd_create_reg(DR_REG_X0);
+    const opnd_t x1 = opnd_create_reg(DR_REG_X1);
 #define MEM(size) opnd_create_base_disp(DR_REG_X11, DR_REG_NULL, 0, 0, size)
 #define TEST_STX(instr, size) test_access(drcontext, instr, access_type, size)
 
@@ -514,16 +517,16 @@ void
 test_page_crossing_ldp(void *drcontext, uint64 page_size)
 {
     const uint64 ACCESS_ADDR = ALIGN_BACKWARD(0x0000a4330b766000, page_size) - 4;
-    auto *ldp = INSTR_CREATE_ldp(
+    instr_t *ldp = INSTR_CREATE_ldp(
         drcontext, opnd_create_reg(DR_REG_W11), opnd_create_reg(DR_REG_W12),
         opnd_create_base_disp(DR_REG_X6, DR_REG_NULL, 0, 0x4c, OPSZ_8));
-    const auto trace =
+    const std::vector<astf_record> trace =
         trace_access(drcontext, ldp, READS_MEMORY, ACCESS_ADDR, 8, page_size);
 
     ASSERT_EQ(trace.size(), 4);
 
     ASSERT_EQ(trace[2].generic.type, ASTF_REC_INSTR);
-    const auto &instr = trace[2].instr;
+    const astf_record_instr &instr = trace[2].instr;
     ASSERT_EQ(instr.xattr_mode, ASTF_INSTR_XATTR_NONE);
     ASSERT_EQ(instr.ea_tagged, 0);
     ASSERT_EQ(instr.trap, 0);
@@ -537,7 +540,7 @@ test_page_crossing_ldp(void *drcontext, uint64 page_size)
     ASSERT_EQ(instr.ea, ACCESS_ADDR);
 
     ASSERT_EQ(trace[3].generic.type, ASTF_REC_EXTRA_EA);
-    const auto &extra_ea = trace[3].extra_ea;
+    const astf_record_extra_ea &extra_ea = trace[3].extra_ea;
     ASSERT_EQ(extra_ea.mem0_tagged, 0);
     ASSERT_EQ(extra_ea.mem0_is_read, 1);
     ASSERT_EQ(extra_ea.mem0_size, 3);
@@ -551,10 +554,10 @@ test_page_crossing_ldp(void *drcontext, uint64 page_size)
 void
 test_memory_accesses(void *drcontext)
 {
-    const auto w0 = opnd_create_reg(DR_REG_W0);
-    const auto w1 = opnd_create_reg(DR_REG_W1);
-    const auto x0 = opnd_create_reg(DR_REG_X0);
-    const auto x1 = opnd_create_reg(DR_REG_X1);
+    const opnd_t w0 = opnd_create_reg(DR_REG_W0);
+    const opnd_t w1 = opnd_create_reg(DR_REG_W1);
+    const opnd_t x0 = opnd_create_reg(DR_REG_X0);
+    const opnd_t x1 = opnd_create_reg(DR_REG_X1);
 #define MEM(size) opnd_create_base_disp(DR_REG_X11, DR_REG_NULL, 0, 0, size)
 
     test_access(drcontext, INSTR_CREATE_ldrb(drcontext, w0, MEM(OPSZ_1)), READS_MEMORY,
@@ -651,10 +654,11 @@ test_prefetch_cache(void *drcontext, instr_t *instr, trace_type_t operation)
     const addr_t BASE_ADDR = 0x80000000;
     const uint64 cpuid = 8;
 
-    auto ilist = instrlist_create(drcontext);
+    instrlist_t *ilist = instrlist_create(drcontext);
     instrlist_append(ilist, instr);
 
-    auto memref_setup = generate_headers(cpuid, /*time=*/1000, /*vl_bytes=*/64);
+    std::vector<memref_with_IR_t> memref_setup =
+        generate_headers(cpuid, /*time=*/1000, /*vl_bytes=*/64);
 
     append_refs(memref_setup,
                 {
@@ -663,17 +667,17 @@ test_prefetch_cache(void *drcontext, instr_t *instr, trace_type_t operation)
                     { gen_exit(THREAD0), nullptr },
                 });
 
-    const auto memrefs =
+    const std::vector<memref_t> memrefs =
         add_encodings_to_memrefs(ilist, memref_setup, BASE_ADDR, false, true);
 
-    const auto traces = process_trace(memrefs);
+    const cpuidx_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
-    const auto trace = traces.at(cpuid);
+    const std::vector<astf_record> trace = traces.at(cpuid);
 
     ASSERT_EQ(trace.size(), 3);
 
     ASSERT_EQ(trace[2].generic.type, ASTF_REC_INSTR);
-    const auto &astf_instr = trace[2].instr;
+    const astf_record_instr &astf_instr = trace[2].instr;
     ASSERT_EQ(astf_instr.xattr_mode, ASTF_INSTR_XATTR_NONE);
     ASSERT_EQ(astf_instr.ea_tagged, 0);
     ASSERT_EQ(astf_instr.trap, 0);
@@ -697,10 +701,10 @@ test_prefetch_instrs(void *drcontext)
     // mean see:
     // https://developer.arm.com/documentation/ddi0602/2026-03/Base-Instructions/
     //      PRFM--register---Prefetch-memory--register--
-    const auto pldl1keep = opnd_create_immed_int(0x00, OPSZ_5b);
-    const auto plil1strm = opnd_create_immed_int(0x09, OPSZ_5b);
-    const auto pstl2keep = opnd_create_immed_int(0x12, OPSZ_5b);
-    const auto pldl3strm = opnd_create_immed_int(0x05, OPSZ_5b);
+    const opnd_t pldl1keep = opnd_create_immed_int(0x00, OPSZ_5b);
+    const opnd_t plil1strm = opnd_create_immed_int(0x09, OPSZ_5b);
+    const opnd_t pstl2keep = opnd_create_immed_int(0x12, OPSZ_5b);
+    const opnd_t pldl3strm = opnd_create_immed_int(0x05, OPSZ_5b);
 
     test_prefetch_cache(
         drcontext,
@@ -731,7 +735,7 @@ test_cache_maintenance_instrs(void *drcontext)
 {
     // Test the "xyz by VA" cache maintenance operations include correct address
     // information.
-    const auto x0 = opnd_create_reg(DR_REG_X0);
+    const opnd_t x0 = opnd_create_reg(DR_REG_X0);
 
     test_prefetch_cache(drcontext, INSTR_CREATE_dc_civac(drcontext, x0),
                         TRACE_TYPE_DATA_FLUSH);
@@ -758,19 +762,20 @@ test_branch(void *drcontext,
     const addr_t BASE_ADDR = 0x80000000;
     const uint64 cpuid = 16;
 
-    const auto branch_taken = branch_type != TRACE_TYPE_INSTR_UNTAKEN_JUMP;
+    const bool branch_taken = branch_type != TRACE_TYPE_INSTR_UNTAKEN_JUMP;
 
-    auto ilist = instrlist_create(drcontext);
-    auto branch_target = INSTR_CREATE_label(drcontext);
-    auto branch_instr = create_branch(drcontext, opnd_create_instr(branch_target));
-    auto nop1 = INSTR_CREATE_nop(drcontext);
-    auto nop2 = INSTR_CREATE_nop(drcontext);
+    instrlist_t *ilist = instrlist_create(drcontext);
+    instr_t *branch_target = INSTR_CREATE_label(drcontext);
+    instr_t *branch_instr = create_branch(drcontext, opnd_create_instr(branch_target));
+    instr_t *nop1 = INSTR_CREATE_nop(drcontext);
+    instr_t *nop2 = INSTR_CREATE_nop(drcontext);
     instrlist_append(ilist, branch_instr);
     instrlist_append(ilist, nop1);
     instrlist_append(ilist, branch_target);
     instrlist_append(ilist, nop2);
 
-    auto memref_setup = generate_headers(cpuid, /*time=*/1000, /*vl_bytes=*/128);
+    std::vector<memref_with_IR_t> memref_setup =
+        generate_headers(cpuid, /*time=*/1000, /*vl_bytes=*/128);
 
     memref_setup.push_back(
         { gen_marker(THREAD0, TRACE_MARKER_TYPE_BRANCH_TARGET, 0), branch_target });
@@ -783,17 +788,17 @@ test_branch(void *drcontext,
 
     memref_setup.push_back({ gen_exit(THREAD0), nullptr });
 
-    const auto memrefs =
+    const std::vector<memref_t> memrefs =
         add_encodings_to_memrefs(ilist, memref_setup, BASE_ADDR, false, true);
 
-    const auto traces = process_trace(memrefs);
+    const cpuidx_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
-    const auto trace = traces.at(cpuid);
+    const std::vector<astf_record> trace = traces.at(cpuid);
 
     ASSERT_EQ(trace.size(), branch_taken ? 4 : 5);
 
     ASSERT_EQ(trace[2].generic.type, ASTF_REC_INSTR);
-    const auto &instr = trace[2].instr;
+    const astf_record_instr &instr = trace[2].instr;
     ASSERT_EQ(instr.xattr_mode, ASTF_INSTR_XATTR_NONE);
     ASSERT_EQ(instr.ea_tagged, 0);
     ASSERT_EQ(instr.trap, 0);
@@ -805,7 +810,7 @@ test_branch(void *drcontext,
     ASSERT_EQ(instr.ea_size, 0);
     ASSERT_EQ(instr.iword, instr_get_raw_word(branch_instr, 0));
 
-    const auto branch_target_addr = BASE_ADDR + instr_get_offset(branch_target);
+    const addr_t branch_target_addr = BASE_ADDR + instr_get_offset(branch_target);
     ASSERT_EQ(instr.ea, branch_taken ? branch_target_addr : 0);
 
     ASSERT_EQ(trace[3].generic.type, ASTF_REC_INSTR);
@@ -881,23 +886,24 @@ test_thread_migration(void *drcontext)
     const uint64 cpu1_id = 1;
     const uint64 cpu2_id = 2;
 
-    const auto w0 = opnd_create_reg(DR_REG_W0);
-    const auto w1 = opnd_create_reg(DR_REG_W1);
-    const auto w2 = opnd_create_reg(DR_REG_W2);
-    const auto w3 = opnd_create_reg(DR_REG_W3);
-    const auto w4 = opnd_create_reg(DR_REG_W4);
+    const opnd_t w0 = opnd_create_reg(DR_REG_W0);
+    const opnd_t w1 = opnd_create_reg(DR_REG_W1);
+    const opnd_t w2 = opnd_create_reg(DR_REG_W2);
+    const opnd_t w3 = opnd_create_reg(DR_REG_W3);
+    const opnd_t w4 = opnd_create_reg(DR_REG_W4);
 
     // It doesn't matter what these instructions are, they just need to have different
     // encodings so we can check they come out in the right place.
-    auto add1 = INSTR_CREATE_add(drcontext, w0, w1, w2);
-    auto add2 = INSTR_CREATE_add(drcontext, w1, w2, w3);
-    auto add3 = INSTR_CREATE_add(drcontext, w2, w3, w4);
-    auto ilist = instrlist_create(drcontext);
+    instr_t *add1 = INSTR_CREATE_add(drcontext, w0, w1, w2);
+    instr_t *add2 = INSTR_CREATE_add(drcontext, w1, w2, w3);
+    instr_t *add3 = INSTR_CREATE_add(drcontext, w2, w3, w4);
+    instrlist_t *ilist = instrlist_create(drcontext);
     instrlist_append(ilist, add1);
     instrlist_append(ilist, add2);
     instrlist_append(ilist, add3);
 
-    auto memref_setup = generate_headers(cpu1_id, time_on_cpu1, vl_bytes);
+    std::vector<memref_with_IR_t> memref_setup =
+        generate_headers(cpu1_id, time_on_cpu1, vl_bytes);
 
     append_refs(
         memref_setup,
@@ -910,13 +916,13 @@ test_thread_migration(void *drcontext)
             { gen_exit(THREAD0), nullptr },
         });
 
-    const auto memrefs =
+    const std::vector<memref_t> memrefs =
         add_encodings_to_memrefs(ilist, memref_setup, BASE_ADDR, false, true);
 
-    const auto traces = process_trace(memrefs);
+    const cpuidx_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 2);
-    const auto cpu1_trace = traces.at(cpu1_id);
-    const auto cpu2_trace = traces.at(cpu2_id);
+    const std::vector<astf_record> cpu1_trace = traces.at(cpu1_id);
+    const std::vector<astf_record> cpu2_trace = traces.at(cpu2_id);
 
     ASSERT_EQ(cpu1_trace.size(), 5);
 
@@ -964,21 +970,22 @@ test_multiple_threads(void *drcontext)
     const uint64 vl_bytes = 16;
     const uint64 cpuid = 3;
 
-    const auto w0 = opnd_create_reg(DR_REG_W0);
-    const auto w1 = opnd_create_reg(DR_REG_W1);
-    const auto w2 = opnd_create_reg(DR_REG_W2);
-    const auto w3 = opnd_create_reg(DR_REG_W3);
-    const auto w4 = opnd_create_reg(DR_REG_W4);
+    const opnd_t w0 = opnd_create_reg(DR_REG_W0);
+    const opnd_t w1 = opnd_create_reg(DR_REG_W1);
+    const opnd_t w2 = opnd_create_reg(DR_REG_W2);
+    const opnd_t w3 = opnd_create_reg(DR_REG_W3);
+    const opnd_t w4 = opnd_create_reg(DR_REG_W4);
 
-    auto add1 = INSTR_CREATE_add(drcontext, w0, w1, w2);
-    auto add2 = INSTR_CREATE_add(drcontext, w1, w2, w3);
-    auto add3 = INSTR_CREATE_add(drcontext, w2, w3, w4);
-    auto ilist = instrlist_create(drcontext);
+    instr_t *add1 = INSTR_CREATE_add(drcontext, w0, w1, w2);
+    instr_t *add2 = INSTR_CREATE_add(drcontext, w1, w2, w3);
+    instr_t *add3 = INSTR_CREATE_add(drcontext, w2, w3, w4);
+    instrlist_t *ilist = instrlist_create(drcontext);
     instrlist_append(ilist, add1);
     instrlist_append(ilist, add2);
     instrlist_append(ilist, add3);
 
-    auto memref_setup = generate_headers(cpuid, time_thread1, vl_bytes, thread1);
+    std::vector<memref_with_IR_t> memref_setup =
+        generate_headers(cpuid, time_thread1, vl_bytes, thread1);
     memref_setup.push_back({ gen_instr(thread1), add1 });
 
     append_refs(memref_setup, generate_headers(cpuid, time_thread2, vl_bytes, thread2));
@@ -997,12 +1004,12 @@ test_multiple_threads(void *drcontext)
             { gen_exit(thread1), nullptr },
         });
 
-    const auto memrefs =
+    const std::vector<memref_t> memrefs =
         add_encodings_to_memrefs(ilist, memref_setup, BASE_ADDR, false, true);
 
-    const auto traces = process_trace(memrefs);
+    const cpuidx_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
-    const auto trace = traces.at(cpuid);
+    const std::vector<astf_record> trace = traces.at(cpuid);
 
     ASSERT_EQ(trace.size(), 9);
 
@@ -1050,19 +1057,20 @@ test_syscall(void *drcontext)
     const uint64 vl_bytes = 32;
     const uint64 cpuid = 10;
 
-    const auto x0 = opnd_create_reg(DR_REG_X0);
-    const auto x8 = opnd_create_reg(DR_REG_X8);
-    const auto x19 = opnd_create_reg(DR_REG_X19);
+    const opnd_t x0 = opnd_create_reg(DR_REG_X0);
+    const opnd_t x8 = opnd_create_reg(DR_REG_X8);
+    const opnd_t x19 = opnd_create_reg(DR_REG_X19);
 
-    auto svc = INSTR_CREATE_svc(drcontext, OPND_CREATE_INT(0));
-    auto mov1 = XINST_CREATE_move(drcontext, x0, x8);
-    auto mov2 = XINST_CREATE_move(drcontext, x19, x0);
-    auto ilist = instrlist_create(drcontext);
+    instr_t *svc = INSTR_CREATE_svc(drcontext, OPND_CREATE_INT(0));
+    instr_t *mov1 = XINST_CREATE_move(drcontext, x0, x8);
+    instr_t *mov2 = XINST_CREATE_move(drcontext, x19, x0);
+    instrlist_t *ilist = instrlist_create(drcontext);
     instrlist_append(ilist, mov1);
     instrlist_append(ilist, svc);
     instrlist_append(ilist, mov2);
 
-    auto memref_setup = generate_headers(cpuid, start_time, vl_bytes);
+    std::vector<memref_with_IR_t> memref_setup =
+        generate_headers(cpuid, start_time, vl_bytes);
 
     append_refs(memref_setup,
                 {
@@ -1079,12 +1087,12 @@ test_syscall(void *drcontext)
                     { gen_exit(THREAD0), nullptr },
                 });
 
-    const auto memrefs =
+    const std::vector<memref_t> memrefs =
         add_encodings_to_memrefs(ilist, memref_setup, BASE_ADDR, false, true);
 
-    const auto traces = process_trace(memrefs);
+    const cpuidx_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
-    const auto trace = traces.at(cpuid);
+    const std::vector<astf_record> trace = traces.at(cpuid);
 
     ASSERT_EQ(trace.size(), 7);
     ASSERT_EQ(trace[0].generic.type, ASTF_REC_TIMESTAMP);
@@ -1159,17 +1167,17 @@ test_signal_handler(void *drcontext)
     const uint64 vl_bytes = 64;
     const uint64 cpuid = 8;
 
-    const auto w0 = opnd_create_reg(DR_REG_W0);
-    const auto w8 = opnd_create_reg(DR_REG_W8);
-    const auto wzr = opnd_create_reg(DR_REG_WZR);
-    const auto x30 = opnd_create_reg(DR_REG_X30);
-    const auto sp = opnd_create_reg(DR_REG_SP);
+    const opnd_t w0 = opnd_create_reg(DR_REG_W0);
+    const opnd_t w8 = opnd_create_reg(DR_REG_W8);
+    const opnd_t wzr = opnd_create_reg(DR_REG_WZR);
+    const opnd_t x30 = opnd_create_reg(DR_REG_X30);
+    const opnd_t sp = opnd_create_reg(DR_REG_SP);
 
     // These instructions are mostly arbitrary as far as the test is concerned but they
     // are taken from a real trace.
-    auto movz = INSTR_CREATE_movz(drcontext, w8, OPND_CREATE_INT(0x8b),
-                                  OPND_CREATE_INT(0));                    // mov w8, #0x8b
-    auto sigreturn_svc = INSTR_CREATE_svc(drcontext, OPND_CREATE_INT(0)); // svc #0x0
+    instr_t *movz = INSTR_CREATE_movz(drcontext, w8, OPND_CREATE_INT(0x8b),
+                                      OPND_CREATE_INT(0)); // mov w8, #0x8b
+    instr_t *sigreturn_svc = INSTR_CREATE_svc(drcontext, OPND_CREATE_INT(0)); // svc #0x0
 
     // signal handler:
     //   sub sp, sp, #0x10 (16)
@@ -1177,19 +1185,19 @@ test_signal_handler(void *drcontext)
     //   nop
     //   add sp, sp, #0x10 (16)
     //   ret
-    auto sub = INSTR_CREATE_sub(drcontext, sp, sp, OPND_CREATE_INT(0x10));
-    auto str = INSTR_CREATE_str(
+    instr_t *sub = INSTR_CREATE_sub(drcontext, sp, sp, OPND_CREATE_INT(0x10));
+    instr_t *str = INSTR_CREATE_str(
         drcontext, opnd_create_base_disp(DR_REG_SP, DR_REG_NULL, 0, 12, OPSZ_4), w0);
-    auto nop = INSTR_CREATE_nop(drcontext);
-    auto add = INSTR_CREATE_add(drcontext, sp, sp, OPND_CREATE_INT(16));
-    auto ret = INSTR_CREATE_ret(drcontext, x30);
+    instr_t *nop = INSTR_CREATE_nop(drcontext);
+    instr_t *add = INSTR_CREATE_add(drcontext, sp, sp, OPND_CREATE_INT(16));
+    instr_t *ret = INSTR_CREATE_ret(drcontext, x30);
 
     // application code:
-    auto tgkill_svc = INSTR_CREATE_svc(drcontext, OPND_CREATE_INT(0x0));
-    auto cmn = INSTR_CREATE_adds_imm(drcontext, wzr, w0, OPND_CREATE_INT(1),
-                                     OPND_CREATE_INT(12)); // cmn w0, #0x1000 (4096)
+    instr_t *tgkill_svc = INSTR_CREATE_svc(drcontext, OPND_CREATE_INT(0x0));
+    instr_t *cmn = INSTR_CREATE_adds_imm(drcontext, wzr, w0, OPND_CREATE_INT(1),
+                                         OPND_CREATE_INT(12)); // cmn w0, #0x1000 (4096)
 
-    auto ilist = instrlist_create(drcontext);
+    instrlist_t *ilist = instrlist_create(drcontext);
     instrlist_append(ilist, movz);
     instrlist_append(ilist, sigreturn_svc);
     // Add some padding so the addresses aren't contiguous.
@@ -1214,7 +1222,8 @@ test_signal_handler(void *drcontext)
     instrlist_append(ilist, tgkill_svc);
     instrlist_append(ilist, cmn);
 
-    auto memref_setup = generate_headers(cpuid, start_time, vl_bytes);
+    std::vector<memref_with_IR_t> memref_setup =
+        generate_headers(cpuid, start_time, vl_bytes);
 
     append_refs(memref_setup,
                 {
@@ -1257,12 +1266,12 @@ test_signal_handler(void *drcontext)
                     { gen_exit(THREAD0), nullptr },
                 });
 
-    const auto memrefs =
+    const std::vector<memref_t> memrefs =
         add_encodings_to_memrefs(ilist, memref_setup, BASE_ADDR, false, true);
 
-    const auto traces = process_trace(memrefs);
+    const cpuidx_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
-    const auto trace = traces.at(cpuid);
+    const std::vector<astf_record> trace = traces.at(cpuid);
 
     ASSERT_EQ(trace.size(), 16);
 
@@ -1312,10 +1321,10 @@ test_sve_contiguous_access(void *drcontext, instr_t *ldst, access_type_t access_
     const addr_t BASE_ADDR = 0x80000000;
     const uint64 cpuid = 5;
 
-    auto ilist = instrlist_create(drcontext);
+    instrlist_t *ilist = instrlist_create(drcontext);
     instrlist_append(ilist, ldst);
 
-    auto memref_setup = generate_headers(cpuid);
+    std::vector<memref_with_IR_t> memref_setup = generate_headers(cpuid);
 
     memref_setup.push_back({ gen_instr(THREAD0), ldst });
 
@@ -1327,20 +1336,20 @@ test_sve_contiguous_access(void *drcontext, instr_t *ldst, access_type_t access_
 
     memref_setup.push_back({ gen_exit(THREAD0), nullptr });
 
-    const auto memrefs =
+    const std::vector<memref_t> memrefs =
         add_encodings_to_memrefs(ilist, memref_setup, BASE_ADDR, false, true);
     const uint32_t iword = instr_get_raw_word(ldst, 0);
 
-    const auto traces = process_trace(memrefs);
+    const cpuidx_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
-    const auto trace = traces.at(cpuid);
+    const std::vector<astf_record> trace = traces.at(cpuid);
 
     // The per-lane accesses are contiguous so they should have been merged and recorded
     // as a single access or two accesses if it crosses a page boundary.
     ASSERT_EQ(trace.size(), expect_page_crossing ? 4 : 3);
 
     ASSERT_EQ(trace[2].generic.type, ASTF_REC_INSTR);
-    const auto &instr = trace[2].instr;
+    const astf_record_instr &instr = trace[2].instr;
     ASSERT_EQ(instr.xattr_mode, ASTF_INSTR_XATTR_NONE);
     ASSERT_EQ(instr.ea_tagged, 0);
     ASSERT_EQ(instr.trap, 0);
@@ -1351,11 +1360,11 @@ test_sve_contiguous_access(void *drcontext, instr_t *ldst, access_type_t access_
     ASSERT_EQ(instr.ea, access_addr);
     ASSERT_EQ(instr.ea_valid, 1);
 
-    const auto full_access_size = element_size * active_elements;
+    const uint64 full_access_size = element_size * active_elements;
     if (expect_page_crossing) {
-        const auto first_access_size =
+        const uint64 first_access_size =
             ALIGN_FORWARD(access_addr, PAGE_SIZE) - access_addr;
-        const auto second_access_size = full_access_size - first_access_size;
+        const uint64 second_access_size = full_access_size - first_access_size;
 
         ASSERT_EQ(instr.ea_size, first_access_size - 1);
         ASSERT_EQ(instr.extra_eas, 1);
@@ -1374,16 +1383,16 @@ test_sve_contiguous_access(void *drcontext, instr_t *ldst, access_type_t access_
 void
 test_sve_contiguous_loads_and_stores(void *drcontext)
 {
-    const auto p0_zeroing = opnd_create_predicate_reg(DR_REG_P0, /*merging=*/false);
-    const auto p0 = opnd_create_reg(DR_REG_P0);
-    const auto mem_b = opnd_create_base_disp(DR_REG_X0, DR_REG_NULL, 0, 0, OPSZ_1);
-    const auto mem_h = opnd_create_base_disp(DR_REG_X0, DR_REG_NULL, 0, 0, OPSZ_2);
-    const auto mem_w = opnd_create_base_disp(DR_REG_X0, DR_REG_NULL, 0, 0, OPSZ_4);
-    const auto mem_d = opnd_create_base_disp(DR_REG_X0, DR_REG_NULL, 0, 0, OPSZ_8);
-    const auto z0_b = opnd_create_reg_element_vector(DR_REG_Z0, OPSZ_1);
-    const auto z0_h = opnd_create_reg_element_vector(DR_REG_Z0, OPSZ_2);
-    const auto z0_s = opnd_create_reg_element_vector(DR_REG_Z0, OPSZ_4);
-    const auto z0_d = opnd_create_reg_element_vector(DR_REG_Z0, OPSZ_8);
+    const opnd_t p0_zeroing = opnd_create_predicate_reg(DR_REG_P0, /*merging=*/false);
+    const opnd_t p0 = opnd_create_reg(DR_REG_P0);
+    const opnd_t mem_b = opnd_create_base_disp(DR_REG_X0, DR_REG_NULL, 0, 0, OPSZ_1);
+    const opnd_t mem_h = opnd_create_base_disp(DR_REG_X0, DR_REG_NULL, 0, 0, OPSZ_2);
+    const opnd_t mem_w = opnd_create_base_disp(DR_REG_X0, DR_REG_NULL, 0, 0, OPSZ_4);
+    const opnd_t mem_d = opnd_create_base_disp(DR_REG_X0, DR_REG_NULL, 0, 0, OPSZ_8);
+    const opnd_t z0_b = opnd_create_reg_element_vector(DR_REG_Z0, OPSZ_1);
+    const opnd_t z0_h = opnd_create_reg_element_vector(DR_REG_Z0, OPSZ_2);
+    const opnd_t z0_s = opnd_create_reg_element_vector(DR_REG_Z0, OPSZ_4);
+    const opnd_t z0_d = opnd_create_reg_element_vector(DR_REG_Z0, OPSZ_8);
 
     test_sve_contiguous_access(
         drcontext, INSTR_CREATE_ld1b_sve_pred(drcontext, z0_b, p0_zeroing, mem_b),
@@ -1426,24 +1435,24 @@ trace_sve_scatter_gather_access(void *drcontext, instr_t *instr, bool load,
     const addr_t BASE_ADDR = 0x80000000;
     const uint64 cpuid = 5;
 
-    auto ilist = instrlist_create(drcontext);
+    instrlist_t *ilist = instrlist_create(drcontext);
     instrlist_append(ilist, instr);
 
-    auto memref_setup = generate_headers(cpuid);
+    std::vector<memref_with_IR_t> memref_setup = generate_headers(cpuid);
     memref_setup.push_back({ gen_instr(THREAD0), instr });
     for (uint64 addr : access_addrs) {
         memref_setup.push_back({ gen_data(THREAD0, load, addr, size_bytes), nullptr });
     }
     memref_setup.push_back({ gen_exit(THREAD0), nullptr });
 
-    const auto memrefs =
+    const std::vector<memref_t> memrefs =
         add_encodings_to_memrefs(ilist, memref_setup, BASE_ADDR, false, true);
 
     // Don't destroy the instruction so the caller can use it in asserts.
     instrlist_remove(ilist, instr);
     instrlist_destroy(drcontext, ilist);
 
-    const auto traces = process_trace(memrefs);
+    const cpuidx_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
     return traces.at(cpuid);
 }
@@ -1459,7 +1468,7 @@ check_sve_scatter_gather_trace(const std::vector<astf_record> &trace, instr_t *i
     ASSERT_EQ(trace.size(), base_records + extra_ea_records);
 
     ASSERT_EQ(trace[2].generic.type, ASTF_REC_INSTR);
-    const auto &astf_instr = trace[2].instr;
+    const astf_record_instr &astf_instr = trace[2].instr;
     ASSERT_EQ(astf_instr.xattr_mode, ASTF_INSTR_XATTR_NONE);
     ASSERT_EQ(astf_instr.ea_tagged, 0);
     ASSERT_EQ(astf_instr.trap, 0);
@@ -1502,28 +1511,28 @@ test_sve_scatter_gather(void *drcontext)
     };
     const uint64 size_bytes = 4;
 
-    const auto z0_s = opnd_create_reg_element_vector(DR_REG_Z0, OPSZ_4);
-    const auto p0_zeroing = opnd_create_predicate_reg(DR_REG_P0, /*merging=*/false);
-    const auto z1_s_mem = opnd_create_vector_base_disp_aarch64(
+    const opnd_t z0_s = opnd_create_reg_element_vector(DR_REG_Z0, OPSZ_4);
+    const opnd_t p0_zeroing = opnd_create_predicate_reg(DR_REG_P0, /*merging=*/false);
+    const opnd_t z1_s_mem = opnd_create_vector_base_disp_aarch64(
         DR_REG_Z1, DR_REG_NULL, OPSZ_4, DR_EXTEND_UXTX, /*scaled=*/false,
         /*disp=*/0, DR_OPND_DEFAULT, OPSZ_4, /*shift=*/0);
 
-    auto ld1w = INSTR_CREATE_ld1w_sve_pred(drcontext, z0_s, p0_zeroing, z1_s_mem);
+    instr_t *ld1w = INSTR_CREATE_ld1w_sve_pred(drcontext, z0_s, p0_zeroing, z1_s_mem);
     ASSERT_EQ(instr_is_gather(ld1w), true);
-    const auto gather_trace = trace_sve_scatter_gather_access(
+    const std::vector<astf_record> gather_trace = trace_sve_scatter_gather_access(
         drcontext, ld1w, /*load=*/true, access_addrs, size_bytes);
     check_sve_scatter_gather_trace(gather_trace, ld1w, READS_MEMORY, access_addrs,
                                    size_bytes);
     instr_destroy(drcontext, ld1w);
 
-    const auto p0 = opnd_create_reg(DR_REG_P0);
-    const auto z1_s_store_mem = opnd_create_vector_base_disp_aarch64(
+    const opnd_t p0 = opnd_create_reg(DR_REG_P0);
+    const opnd_t z1_s_store_mem = opnd_create_vector_base_disp_aarch64(
         DR_REG_Z1, DR_REG_NULL, OPSZ_4, DR_EXTEND_UXTX, /*scaled=*/false,
         /*disp=*/0, DR_OPND_DEFAULT, OPSZ_4, /*shift=*/0);
 
-    auto st1w = INSTR_CREATE_st1w_sve_pred(drcontext, z0_s, p0, z1_s_store_mem);
+    instr_t *st1w = INSTR_CREATE_st1w_sve_pred(drcontext, z0_s, p0, z1_s_store_mem);
     ASSERT_EQ(instr_is_scatter(st1w), true);
-    const auto scatter_trace = trace_sve_scatter_gather_access(
+    const std::vector<astf_record> scatter_trace = trace_sve_scatter_gather_access(
         drcontext, st1w, /*load=*/false, access_addrs, size_bytes);
     check_sve_scatter_gather_trace(scatter_trace, st1w, WRITES_MEMORY, access_addrs,
                                    size_bytes);
@@ -1538,18 +1547,18 @@ test_skip_refs(void *drcontext)
     const uint64 cpuid = 1;
     const int NUM_LOADS = 50;
 
-    auto ilist = instrlist_create(drcontext);
-    const auto w0 = opnd_create_reg(DR_REG_W0);
-    auto loop = INSTR_CREATE_label(drcontext);
-    auto ldrb = INSTR_CREATE_ldrb(
+    instrlist_t *ilist = instrlist_create(drcontext);
+    const opnd_t w0 = opnd_create_reg(DR_REG_W0);
+    instr_t *loop = INSTR_CREATE_label(drcontext);
+    instr_t *ldrb = INSTR_CREATE_ldrb(
         drcontext, w0, opnd_create_base_disp(DR_REG_X11, DR_REG_NULL, 0, 0, OPSZ_1));
-    auto branch = INSTR_CREATE_b(drcontext, opnd_create_instr(loop));
+    instr_t *branch = INSTR_CREATE_b(drcontext, opnd_create_instr(loop));
 
     instrlist_append(ilist, loop);
     instrlist_append(ilist, ldrb);
     instrlist_append(ilist, branch);
 
-    auto memref_setup = generate_headers(cpuid);
+    std::vector<memref_with_IR_t> memref_setup = generate_headers(cpuid);
 
     for (int i = 0; i < NUM_LOADS; i++) {
         memref_setup.push_back({ gen_instr(THREAD0), ldrb });
@@ -1573,16 +1582,16 @@ test_skip_refs(void *drcontext)
             { gen_instr_type(TRACE_TYPE_INSTR_DIRECT_JUMP, THREAD0), branch });
     }
 
-    const auto memrefs =
+    const std::vector<memref_t> memrefs =
         add_encodings_to_memrefs(ilist, memref_setup, BASE_ADDR, false, true);
 
     instrlist_clear_and_destroy(drcontext, ilist);
 
     // First test normal case where all memrefs are processed.
-    const auto traces = process_trace(memrefs);
+    const cpuidx_to_trace_map_t traces = process_trace(memrefs);
 
     ASSERT_EQ(traces.size(), 1);
-    const auto trace = traces.at(cpuid);
+    const std::vector<astf_record> trace = traces.at(cpuid);
 
     // The ASTF stream starts with a timestamp record and a context record.
     // Then there are two instruction records for each loop iteration. In the middle is
@@ -1590,10 +1599,10 @@ test_skip_refs(void *drcontext)
     ASSERT_EQ(trace.size(), 203);
 
     // Test skipping the first 20 refs.
-    const auto traces2 = process_trace(memrefs, /*skip_refs=*/20);
+    const cpuidx_to_trace_map_t traces2 = process_trace(memrefs, /*skip_refs=*/20);
 
     ASSERT_EQ(traces2.size(), 1);
-    const auto trace2 = traces2.at(cpuid);
+    const std::vector<astf_record> &trace2 = traces2.at(cpuid);
 
     // ASTF writer skips past the memref markers and some instructions and then waits for
     // a timestamp before turning on the tracer. The tracer always outputs a timestamp
@@ -1601,10 +1610,11 @@ test_skip_refs(void *drcontext)
     ASSERT_EQ(trace2.size(), 102);
 
     // Test skipping 20 refs and then processing 20 refs.
-    const auto traces3 = process_trace(memrefs, /*skip_refs=*/20, /*sim_refs=*/20);
+    const cpuidx_to_trace_map_t traces3 =
+        process_trace(memrefs, /*skip_refs=*/20, /*sim_refs=*/20);
 
     ASSERT_EQ(traces3.size(), 1);
-    const auto trace3 = traces3.at(cpuid);
+    const std::vector<astf_record> &trace3 = traces3.at(cpuid);
 
     // The timestamp memref and CPU memref are processed to give a timestamp record and a
     // context record. Then every 3 memrefs in the loop results in 2 instruction records.
@@ -1626,29 +1636,30 @@ test_cores_param(void *drcontext)
     const uint64 cpu1_id = 2;
     const uint64 cpu2_id = 3;
 
-    const auto w0 = opnd_create_reg(DR_REG_W0);
-    const auto w1 = opnd_create_reg(DR_REG_W1);
-    const auto w2 = opnd_create_reg(DR_REG_W2);
-    const auto w3 = opnd_create_reg(DR_REG_W3);
-    const auto w4 = opnd_create_reg(DR_REG_W4);
-    const auto w5 = opnd_create_reg(DR_REG_W5);
-    const auto w6 = opnd_create_reg(DR_REG_W6);
+    const opnd_t w0 = opnd_create_reg(DR_REG_W0);
+    const opnd_t w1 = opnd_create_reg(DR_REG_W1);
+    const opnd_t w2 = opnd_create_reg(DR_REG_W2);
+    const opnd_t w3 = opnd_create_reg(DR_REG_W3);
+    const opnd_t w4 = opnd_create_reg(DR_REG_W4);
+    const opnd_t w5 = opnd_create_reg(DR_REG_W5);
+    const opnd_t w6 = opnd_create_reg(DR_REG_W6);
 
     // It doesn't matter what these instructions are, they just need to have different
     // encodings so we can check they come out in the right place.
-    auto add1 = INSTR_CREATE_add(drcontext, w0, w1, w2);
-    auto add2 = INSTR_CREATE_add(drcontext, w1, w2, w3);
-    auto add3 = INSTR_CREATE_add(drcontext, w2, w3, w4);
-    auto add4 = INSTR_CREATE_add(drcontext, w3, w4, w5);
-    auto add5 = INSTR_CREATE_add(drcontext, w4, w5, w6);
-    auto ilist = instrlist_create(drcontext);
+    instr_t *add1 = INSTR_CREATE_add(drcontext, w0, w1, w2);
+    instr_t *add2 = INSTR_CREATE_add(drcontext, w1, w2, w3);
+    instr_t *add3 = INSTR_CREATE_add(drcontext, w2, w3, w4);
+    instr_t *add4 = INSTR_CREATE_add(drcontext, w3, w4, w5);
+    instr_t *add5 = INSTR_CREATE_add(drcontext, w4, w5, w6);
+    instrlist_t *ilist = instrlist_create(drcontext);
     instrlist_append(ilist, add1);
     instrlist_append(ilist, add2);
     instrlist_append(ilist, add3);
     instrlist_append(ilist, add4);
     instrlist_append(ilist, add5);
 
-    auto memref_setup = generate_headers(cpu0_id, time_on_cpu0, vl_bytes);
+    std::vector<memref_with_IR_t> memref_setup =
+        generate_headers(cpu0_id, time_on_cpu0, vl_bytes);
 
     append_refs(memref_setup,
                 {
@@ -1672,16 +1683,17 @@ test_cores_param(void *drcontext)
                     { gen_exit(THREAD0), nullptr },
                 });
 
-    const auto memrefs =
+    const std::vector<memref_t> memrefs =
         add_encodings_to_memrefs(ilist, memref_setup, BASE_ADDR, false, true);
 
-    const auto traces = process_trace(memrefs, /*skip_refs=*/0, /*sim_refs=*/0,
-                                      /*num_cores=*/1, /*cpu_scheduling=*/false);
+    const cpuidx_to_trace_map_t traces =
+        process_trace(memrefs, /*skip_refs=*/0, /*sim_refs=*/0,
+                      /*num_cores=*/1, /*cpu_scheduling=*/false);
     ASSERT_EQ(traces.size(), 1);
 
     // use 0 rather than cpu0_id as cpu_scheduling is turned off and everything is on core
     // 0
-    const auto cpu0_trace = traces.at(0);
+    const std::vector<astf_record> cpu0_trace = traces.at(0);
 
     // expect the following records:
     const std::vector<astf_rectype> expected = {
