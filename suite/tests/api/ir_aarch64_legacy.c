@@ -5484,6 +5484,7 @@ test_opnd(void *dc)
      * is preserved (if pre_index were flipped to true, test_instr_encoding() would
      * silently encode and round-trip the pre-indexed OP_ldp form instead).
      */
+    enum { AARCH64_INSTR_SIZE = 4 };
     byte expected_postindex[AARCH64_INSTR_SIZE];
     instr = INSTR_CREATE_ldp_imm_postindex(dc, opnd_create_reg(DR_REG_X0),
                                            opnd_create_reg(DR_REG_X1),
