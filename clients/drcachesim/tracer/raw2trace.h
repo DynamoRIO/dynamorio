@@ -809,31 +809,10 @@ protected:
         bitset_hash_table_t<app_pc> encoding_emitted;
         app_pc last_encoding_emitted = nullptr;
 
-        // OS base page size from TRACE_MARKER_TYPE_PAGE_SIZE.
-        uint64_t page_size = 0;
-
         // Next raw trace timestamp ahead of the current instruction (the closing
         // timestamp of the current raw buffer or an intra-buffer syscall/signal
         // timestamp), read ahead on demand only when an unmapped page access occurs.
         uint64_t next_buffer_timestamp_us = 0;
-
-        // Next unapplied index in v2p_tracefs_events_.
-        size_t v2p_tracefs_event_idx = 0;
-
-        // Thread's current virtual-page to physical-page mapping table as of the latest
-        // applied event in v2p_tracefs_events_. A virtual page verified to have no
-        // mapping in v2p_tracefs_events_ is cached here with a non-page-aligned sentinel
-        // (UNMAPPED_PHYS_PAGE = 1) so repeated accesses avoid redundant lookahead scans
-        // until a later mapping event overwrites it.
-        std::unordered_map<uint64_t, uint64_t> current_page_table;
-
-        // Virtual pages whose current translation marker (either a physical/virtual pair
-        // or NOT_AVAILABLE) has already been emitted in the active output archive chunk.
-        // Output traces are partitioned into fixed-instruction-count chunks for parallel
-        // seeking, so this set is cleared at every new chunk boundary (and individual
-        // entries are erased whenever apply_v2p_tracefs_event changes a page's mapping)
-        // so markers are emitted once per chunk and re-emitted on mapping updates.
-        std::unordered_set<uint64_t> page_marked_in_chunk;
 
         schedule_file_t::per_shard_t sched_data;
 
@@ -860,7 +839,11 @@ protected:
 #endif
 
         bool has_v2p = false;
-        virtual2physical_repeater_t v2p;
+        // Defaults to the base injector repeating raw -use_physical markers on new
+        // chunks; replaced in do_conversion() with v2p_tracefs_injector_t when a v2p
+        // tracefs log is supplied.
+        std::unique_ptr<virtual2physical_injector_t> v2p =
+            std::make_unique<virtual2physical_injector_t>();
 
         // Sentinel value for to_inject_syscall.
         static constexpr int INJECT_NONE = -1;
@@ -1154,17 +1137,11 @@ private:
                            const trace_entry_t *end, app_pc decode_pc = nullptr,
                            app_pc target_pc = nullptr);
 
-    // Helper used by write() when outputting chunked pieces. This consolidates
-    // logic repeating v2p markers in new chunks.
+    // Helper used by write() to inject or repeat v2p markers via tdata->v2p and write
+    // [start, end) to tdata->out_file.
     bool
-    write_with_repeats(raw2trace_thread_data_t *tdata, const trace_entry_t *start,
-                       const trace_entry_t *end);
-
-    // Updates tdata->current_page_table for all contiguous pages covered by event and
-    // invalidates any changed pages in tdata->page_marked_in_chunk.
-    void
-    apply_v2p_tracefs_event(raw2trace_thread_data_t *tdata,
-                            const v2p_tracefs_event_t &event);
+    write_with_v2p_markers(raw2trace_thread_data_t *tdata, const trace_entry_t *start,
+                           const trace_entry_t *end);
 
     // Reads ahead on demand in tdata's raw offline stream to populate
     // tdata->next_buffer_timestamp_us with the next OFFLINE_TYPE_TIMESTAMP (falling
@@ -1534,6 +1511,11 @@ private:
     // some syscall traces completely from the final trace where the PT trace could
     // not be converted.
     bool pt2ir_best_effort_ = false;
+
+    class v2p_tracefs_injector_t;
+
+    void
+    init_v2p_tracefs_injectors();
 
     std::istream *v2p_file_ = nullptr;
     std::vector<v2p_tracefs_event_t> v2p_tracefs_events_;
