@@ -239,7 +239,7 @@ typedef struct _sysinfo_arg_t {
      */
     int misc;
     const char *type_name; /* Symbolic name of the arg type. */
-    const char *arg_name; /* Spec-defined arg name. */
+    const char *arg_name;  /* Spec-defined arg name. */
 } sysinfo_arg_t;
 
 #define SYSARG_MISC_HAS_TYPE(flags) \

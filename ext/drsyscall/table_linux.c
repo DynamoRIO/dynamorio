@@ -39,6 +39,7 @@ extern syscall_info_t syscall_ioctl_info[];
  * XXX i#92: still a lot of missing details below!
  */
 
+/* clang-format off */
 syscall_info_t syscall_info[] = {
     {{PACKNUM(219,0,0,SYS_restart_syscall),0},"restart_syscall", OK, RLONG, 0,},
     {{PACKNUM(60,1,1,SYS_exit),0},"exit", OK, RLONG, 1,
@@ -2708,5 +2709,6 @@ syscall_info_t syscall_info[] = {
 
     /* XXX i#1019: add newly added linux syscalls */
 };
+/* clang-format on */
 
 size_t count_syscall_info = sizeof(syscall_info) / sizeof(syscall_info[0]);
