@@ -79,7 +79,6 @@ static constexpr memref_tid_t THREAD2 = 3;
 static constexpr memref_pid_t PROCESS1 = 1;
 static constexpr uint64 PAGE_SIZE = 4096;
 static constexpr uint64 TIME = 1000;
-static constexpr uint64 VL_BYTES = 32;
 
 /*
  * ASTF records vector lengths using the same format as the LEN field of the ZCR_EL*
@@ -205,7 +204,7 @@ process_trace(const std::vector<memref_t> &memrefs, uint64_t skip_refs = 0,
 }
 
 std::vector<memref_with_IR_t>
-generate_headers(uint64 cpuid, uint64 time = TIME, uint64 vl_bytes = VL_BYTES,
+generate_headers(uint64 cpuid, uint64 time = TIME, uint64 vl_bytes = 32,
                  memref_tid_t thread = THREAD0, uint64 page_size = PAGE_SIZE)
 {
     std::vector<memref_with_IR_t> memref_setup = {
@@ -239,15 +238,14 @@ void
 basic_test(void *drcontext)
 {
     const addr_t BASE_ADDR = 0x80000000;
-    const uint64 time = 1000;
-    const uint64 vl_bytes = 16; // Claim a vector length of 16-bytes.
-    const uint64 cpuid = 1;
+    const uint64 VL_BYTES = 16; // Claim a vector length of 16-bytes.
+    const uint64 CPUID = 1;
 
     instr_t *nop = XINST_CREATE_nop(drcontext);
     instrlist_t *ilist = instrlist_create(drcontext);
     instrlist_append(ilist, nop);
 
-    std::vector<memref_with_IR_t> memref_setup = generate_headers(cpuid, time, vl_bytes);
+    std::vector<memref_with_IR_t> memref_setup = generate_headers(CPUID, TIME, VL_BYTES);
 
     append_refs(memref_setup,
                 {
@@ -260,15 +258,15 @@ basic_test(void *drcontext)
 
     const cpuidx_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
-    const std::vector<astf_record> trace = traces.at(cpuid);
+    const std::vector<astf_record> trace = traces.at(CPUID);
 
     ASSERT_EQ(trace.size(), 3);
 
     ASSERT_EQ(trace[0].generic.type, ASTF_REC_TIMESTAMP);
-    check_timestamp(trace[0].timestamp, time);
+    check_timestamp(trace[0].timestamp, TIME);
 
     ASSERT_EQ(trace[1].generic.type, ASTF_REC_CONTEXT);
-    check_context(trace[1].context, vl_bytes, THREAD0);
+    check_context(trace[1].context, VL_BYTES, THREAD0);
 
     ASSERT_EQ(trace[2].generic.type, ASTF_REC_INSTR);
     const astf_record_instr &instr = trace[2].instr;
@@ -300,14 +298,14 @@ trace_access(void *drcontext, instr_t *ldst, access_type_t access_type,
              uint64 access_addr, uint64 size_bytes, uint64 page_size = PAGE_SIZE)
 {
     const addr_t BASE_ADDR = 0x80000000;
-    const uint64 cpuid = 5;
+    const uint64 VL_BYTES = 32;
+    const uint64 CPUID = 5;
 
     instrlist_t *ilist = instrlist_create(drcontext);
     instrlist_append(ilist, ldst);
 
     std::vector<memref_with_IR_t> memref_setup =
-        generate_headers(cpuid, /*time=*/TIME, /*vl_bytes=*/VL_BYTES,
-                         /*thread=*/THREAD0, page_size);
+        generate_headers(CPUID, TIME, VL_BYTES, /*thread=*/THREAD0, page_size);
 
     memref_setup.push_back({ gen_instr(THREAD0), ldst });
 
@@ -331,7 +329,7 @@ trace_access(void *drcontext, instr_t *ldst, access_type_t access_type,
 
     const cpuidx_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
-    return traces.at(cpuid);
+    return traces.at(CPUID);
 }
 
 // Check an Extra Effective Address record with one address.
@@ -652,13 +650,13 @@ test_prefetch_cache(void *drcontext, instr_t *instr, trace_type_t operation)
 {
     const addr_t ACCESS_ADDR = 0xff80000100;
     const addr_t BASE_ADDR = 0x80000000;
-    const uint64 cpuid = 8;
+    const uint64 CPUID = 8;
 
     instrlist_t *ilist = instrlist_create(drcontext);
     instrlist_append(ilist, instr);
 
     std::vector<memref_with_IR_t> memref_setup =
-        generate_headers(cpuid, /*time=*/1000, /*vl_bytes=*/64);
+        generate_headers(CPUID, /*time=*/1000, /*vl_bytes=*/64);
 
     append_refs(memref_setup,
                 {
@@ -672,7 +670,7 @@ test_prefetch_cache(void *drcontext, instr_t *instr, trace_type_t operation)
 
     const cpuidx_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
-    const std::vector<astf_record> trace = traces.at(cpuid);
+    const std::vector<astf_record> trace = traces.at(CPUID);
 
     ASSERT_EQ(trace.size(), 3);
 
@@ -760,7 +758,7 @@ test_branch(void *drcontext,
             trace_type_t branch_type)
 {
     const addr_t BASE_ADDR = 0x80000000;
-    const uint64 cpuid = 16;
+    const uint64 CPUID = 16;
 
     const bool branch_taken = branch_type != TRACE_TYPE_INSTR_UNTAKEN_JUMP;
 
@@ -775,7 +773,7 @@ test_branch(void *drcontext,
     instrlist_append(ilist, nop2);
 
     std::vector<memref_with_IR_t> memref_setup =
-        generate_headers(cpuid, /*time=*/1000, /*vl_bytes=*/128);
+        generate_headers(CPUID, /*time=*/1000, /*vl_bytes=*/128);
 
     memref_setup.push_back(
         { gen_marker(THREAD0, TRACE_MARKER_TYPE_BRANCH_TARGET, 0), branch_target });
@@ -793,7 +791,7 @@ test_branch(void *drcontext,
 
     const cpuidx_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
-    const std::vector<astf_record> trace = traces.at(cpuid);
+    const std::vector<astf_record> trace = traces.at(CPUID);
 
     ASSERT_EQ(trace.size(), branch_taken ? 4 : 5);
 
@@ -880,11 +878,11 @@ test_thread_migration(void *drcontext)
     // correct.
 
     const addr_t BASE_ADDR = 0x80000000;
-    const uint64 time_on_cpu1 = 1000;
-    const uint64 time_on_cpu2 = 2000;
-    const uint64 vl_bytes = 256;
-    const uint64 cpu1_id = 1;
-    const uint64 cpu2_id = 2;
+    const uint64 TIME_ON_CPU1 = 1000;
+    const uint64 TIME_ON_CPU2 = 2000;
+    const uint64 VL_BYTES = 256;
+    const uint64 CPU1_ID = 1;
+    const uint64 CPU2_ID = 2;
 
     const opnd_t w0 = opnd_create_reg(DR_REG_W0);
     const opnd_t w1 = opnd_create_reg(DR_REG_W1);
@@ -903,15 +901,15 @@ test_thread_migration(void *drcontext)
     instrlist_append(ilist, add3);
 
     std::vector<memref_with_IR_t> memref_setup =
-        generate_headers(cpu1_id, time_on_cpu1, vl_bytes);
+        generate_headers(CPU1_ID, TIME_ON_CPU1, VL_BYTES);
 
     append_refs(
         memref_setup,
         {
             { gen_instr(THREAD0), add1 },
             { gen_instr(THREAD0), add2 },
-            { gen_marker(THREAD0, TRACE_MARKER_TYPE_TIMESTAMP, time_on_cpu2), nullptr },
-            { gen_marker(THREAD0, TRACE_MARKER_TYPE_CPU_ID, cpu2_id), nullptr },
+            { gen_marker(THREAD0, TRACE_MARKER_TYPE_TIMESTAMP, TIME_ON_CPU2), nullptr },
+            { gen_marker(THREAD0, TRACE_MARKER_TYPE_CPU_ID, CPU2_ID), nullptr },
             { gen_instr(THREAD0), add3 },
             { gen_exit(THREAD0), nullptr },
         });
@@ -921,16 +919,16 @@ test_thread_migration(void *drcontext)
 
     const cpuidx_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 2);
-    const std::vector<astf_record> cpu1_trace = traces.at(cpu1_id);
-    const std::vector<astf_record> cpu2_trace = traces.at(cpu2_id);
+    const std::vector<astf_record> cpu1_trace = traces.at(CPU1_ID);
+    const std::vector<astf_record> cpu2_trace = traces.at(CPU2_ID);
 
     ASSERT_EQ(cpu1_trace.size(), 5);
 
     ASSERT_EQ(cpu1_trace[0].generic.type, ASTF_REC_TIMESTAMP);
-    check_timestamp(cpu1_trace[0].timestamp, time_on_cpu1);
+    check_timestamp(cpu1_trace[0].timestamp, TIME_ON_CPU1);
 
     ASSERT_EQ(cpu1_trace[1].generic.type, ASTF_REC_CONTEXT);
-    check_context(cpu1_trace[1].context, vl_bytes, THREAD0);
+    check_context(cpu1_trace[1].context, VL_BYTES, THREAD0);
 
     ASSERT_EQ(cpu1_trace[2].generic.type, ASTF_REC_INSTR);
     ASSERT_EQ(cpu1_trace[2].instr.iword, instr_get_raw_word(add1, 0));
@@ -941,15 +939,15 @@ test_thread_migration(void *drcontext)
     ASSERT_EQ(cpu1_trace[3].instr.pc, BASE_ADDR + instr_get_offset(add2));
 
     ASSERT_EQ(cpu1_trace[4].generic.type, ASTF_REC_TIMESTAMP);
-    check_timestamp(cpu1_trace[4].timestamp, time_on_cpu2);
+    check_timestamp(cpu1_trace[4].timestamp, TIME_ON_CPU2);
 
     ASSERT_EQ(cpu2_trace.size(), 3);
 
     ASSERT_EQ(cpu2_trace[0].generic.type, ASTF_REC_TIMESTAMP);
-    check_timestamp(cpu2_trace[0].timestamp, time_on_cpu2);
+    check_timestamp(cpu2_trace[0].timestamp, TIME_ON_CPU2);
 
     ASSERT_EQ(cpu2_trace[1].generic.type, ASTF_REC_CONTEXT);
-    check_context(cpu2_trace[1].context, vl_bytes, THREAD0);
+    check_context(cpu2_trace[1].context, VL_BYTES, THREAD0);
 
     ASSERT_EQ(cpu2_trace[2].generic.type, ASTF_REC_INSTR);
     ASSERT_EQ(cpu2_trace[2].instr.iword, instr_get_raw_word(add3, 0));
@@ -961,14 +959,12 @@ test_thread_migration(void *drcontext)
 void
 test_multiple_threads(void *drcontext)
 {
-    const memref_tid_t thread1 = 1;
-    const memref_tid_t thread2 = 2;
     const addr_t BASE_ADDR = 0x80000000;
-    const uint64 time_thread1 = 1000;
-    const uint64 time_thread2 = 2000;
-    const uint64 time_thread1_resumed = 3000;
-    const uint64 vl_bytes = 16;
-    const uint64 cpuid = 3;
+    const uint64 TIME_THREAD1 = 1000;
+    const uint64 TIME_THREAD2 = 2000;
+    const uint64 TIME_THREAD1_RESUMED = 3000;
+    const uint64 VL_BYTES = 16;
+    const uint64 CPUID = 3;
 
     const opnd_t w0 = opnd_create_reg(DR_REG_W0);
     const opnd_t w1 = opnd_create_reg(DR_REG_W1);
@@ -985,23 +981,23 @@ test_multiple_threads(void *drcontext)
     instrlist_append(ilist, add3);
 
     std::vector<memref_with_IR_t> memref_setup =
-        generate_headers(cpuid, time_thread1, vl_bytes, thread1);
-    memref_setup.push_back({ gen_instr(thread1), add1 });
+        generate_headers(CPUID, TIME_THREAD1, VL_BYTES, THREAD1);
+    memref_setup.push_back({ gen_instr(THREAD1), add1 });
 
-    append_refs(memref_setup, generate_headers(cpuid, time_thread2, vl_bytes, thread2));
+    append_refs(memref_setup, generate_headers(CPUID, TIME_THREAD2, VL_BYTES, THREAD2));
 
     append_refs(
         memref_setup,
         {
-            { gen_instr(thread2), add2 },
+            { gen_instr(THREAD2), add2 },
             // ----- resume thread 1.
-            { gen_marker(thread1, TRACE_MARKER_TYPE_TIMESTAMP, time_thread1_resumed),
+            { gen_marker(THREAD1, TRACE_MARKER_TYPE_TIMESTAMP, TIME_THREAD1_RESUMED),
               nullptr },
-            { gen_marker(thread1, TRACE_MARKER_TYPE_CPU_ID, cpuid), nullptr },
-            { gen_instr(thread1), add3 },
+            { gen_marker(THREAD1, TRACE_MARKER_TYPE_CPU_ID, CPUID), nullptr },
+            { gen_instr(THREAD1), add3 },
             // ----- exit both threads.
-            { gen_exit(thread2), nullptr },
-            { gen_exit(thread1), nullptr },
+            { gen_exit(THREAD2), nullptr },
+            { gen_exit(THREAD1), nullptr },
         });
 
     const std::vector<memref_t> memrefs =
@@ -1009,16 +1005,16 @@ test_multiple_threads(void *drcontext)
 
     const cpuidx_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
-    const std::vector<astf_record> trace = traces.at(cpuid);
+    const std::vector<astf_record> trace = traces.at(CPUID);
 
     ASSERT_EQ(trace.size(), 9);
 
     // ----- start thread 1.
     ASSERT_EQ(trace[0].generic.type, ASTF_REC_TIMESTAMP);
-    check_timestamp(trace[0].timestamp, time_thread1);
+    check_timestamp(trace[0].timestamp, TIME_THREAD1);
 
     ASSERT_EQ(trace[1].generic.type, ASTF_REC_CONTEXT);
-    check_context(trace[1].context, vl_bytes, thread1);
+    check_context(trace[1].context, VL_BYTES, THREAD1);
 
     ASSERT_EQ(trace[2].generic.type, ASTF_REC_INSTR);
     ASSERT_EQ(trace[2].instr.iword, instr_get_raw_word(add1, 0));
@@ -1026,10 +1022,10 @@ test_multiple_threads(void *drcontext)
 
     // ----- start thread 2.
     ASSERT_EQ(trace[3].generic.type, ASTF_REC_TIMESTAMP);
-    check_timestamp(trace[3].timestamp, time_thread2);
+    check_timestamp(trace[3].timestamp, TIME_THREAD2);
 
     ASSERT_EQ(trace[4].generic.type, ASTF_REC_CONTEXT);
-    check_context(trace[4].context, vl_bytes, thread2);
+    check_context(trace[4].context, VL_BYTES, THREAD2);
 
     ASSERT_EQ(trace[5].generic.type, ASTF_REC_INSTR);
     ASSERT_EQ(trace[5].instr.iword, instr_get_raw_word(add2, 0));
@@ -1037,10 +1033,10 @@ test_multiple_threads(void *drcontext)
 
     // ----- resume thread 1.
     ASSERT_EQ(trace[6].generic.type, ASTF_REC_TIMESTAMP);
-    check_timestamp(trace[6].timestamp, time_thread1_resumed);
+    check_timestamp(trace[6].timestamp, TIME_THREAD1_RESUMED);
 
     ASSERT_EQ(trace[7].generic.type, ASTF_REC_CONTEXT);
-    check_context(trace[7].context, vl_bytes, thread1);
+    check_context(trace[7].context, VL_BYTES, THREAD1);
 
     ASSERT_EQ(trace[8].generic.type, ASTF_REC_INSTR);
     ASSERT_EQ(trace[8].instr.iword, instr_get_raw_word(add3, 0));
@@ -1053,9 +1049,9 @@ void
 test_syscall(void *drcontext)
 {
     const addr_t BASE_ADDR = 0x80000000;
-    const uint64 start_time = 1000;
-    const uint64 vl_bytes = 32;
-    const uint64 cpuid = 10;
+    const uint64 START_TIME = 1000;
+    const uint64 VL_BYTES = 32;
+    const uint64 CPUID = 10;
 
     const opnd_t x0 = opnd_create_reg(DR_REG_X0);
     const opnd_t x8 = opnd_create_reg(DR_REG_X8);
@@ -1070,19 +1066,19 @@ test_syscall(void *drcontext)
     instrlist_append(ilist, mov2);
 
     std::vector<memref_with_IR_t> memref_setup =
-        generate_headers(cpuid, start_time, vl_bytes);
+        generate_headers(CPUID, START_TIME, VL_BYTES);
 
     append_refs(memref_setup,
                 {
                     { gen_instr(THREAD0), mov1 },
                     { gen_instr(THREAD0), svc },
-                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_TIMESTAMP, start_time + 100),
+                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_TIMESTAMP, START_TIME + 100),
                       nullptr },
-                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_CPU_ID, cpuid), nullptr },
+                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_CPU_ID, CPUID), nullptr },
                     { gen_marker(THREAD0, TRACE_MARKER_TYPE_SYSCALL, 214), nullptr },
-                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_TIMESTAMP, start_time + 200),
+                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_TIMESTAMP, START_TIME + 200),
                       nullptr },
-                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_CPU_ID, cpuid), nullptr },
+                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_CPU_ID, CPUID), nullptr },
                     { gen_instr(THREAD0), mov2 },
                     { gen_exit(THREAD0), nullptr },
                 });
@@ -1092,14 +1088,14 @@ test_syscall(void *drcontext)
 
     const cpuidx_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
-    const std::vector<astf_record> trace = traces.at(cpuid);
+    const std::vector<astf_record> trace = traces.at(CPUID);
 
     ASSERT_EQ(trace.size(), 7);
     ASSERT_EQ(trace[0].generic.type, ASTF_REC_TIMESTAMP);
-    check_timestamp(trace[0].timestamp, start_time);
+    check_timestamp(trace[0].timestamp, START_TIME);
 
     ASSERT_EQ(trace[1].generic.type, ASTF_REC_CONTEXT);
-    check_context(trace[1].context, vl_bytes, THREAD0);
+    check_context(trace[1].context, VL_BYTES, THREAD0);
 
     // First mov instruction.
     ASSERT_EQ(trace[2].generic.type, ASTF_REC_INSTR);
@@ -1130,10 +1126,10 @@ test_syscall(void *drcontext)
     ASSERT_EQ(trace[3].instr.pc, BASE_ADDR + instr_get_offset(svc));
 
     ASSERT_EQ(trace[4].generic.type, ASTF_REC_TIMESTAMP);
-    check_timestamp(trace[4].timestamp, start_time + 200);
+    check_timestamp(trace[4].timestamp, START_TIME + 200);
 
     ASSERT_EQ(trace[5].generic.type, ASTF_REC_CONTEXT);
-    check_context(trace[5].context, vl_bytes, THREAD0);
+    check_context(trace[5].context, VL_BYTES, THREAD0);
 
     ASSERT_EQ(trace[6].generic.type, ASTF_REC_INSTR);
     ASSERT_EQ(trace[6].instr.xattr_mode, ASTF_INSTR_XATTR_NONE);
@@ -1163,9 +1159,9 @@ void
 test_signal_handler(void *drcontext)
 {
     const addr_t BASE_ADDR = 0x80000000;
-    const uint64 start_time = 1000;
-    const uint64 vl_bytes = 64;
-    const uint64 cpuid = 8;
+    const uint64 START_TIME = 1000;
+    const uint64 VL_BYTES = 64;
+    const uint64 CPUID = 8;
 
     const opnd_t w0 = opnd_create_reg(DR_REG_W0);
     const opnd_t w8 = opnd_create_reg(DR_REG_W8);
@@ -1223,24 +1219,24 @@ test_signal_handler(void *drcontext)
     instrlist_append(ilist, cmn);
 
     std::vector<memref_with_IR_t> memref_setup =
-        generate_headers(cpuid, start_time, vl_bytes);
+        generate_headers(CPUID, START_TIME, VL_BYTES);
 
     append_refs(memref_setup,
                 {
                     // Trace starts at the syscall that raises the signal.
                     { gen_instr(THREAD0), tgkill_svc },
-                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_TIMESTAMP, start_time + 100),
+                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_TIMESTAMP, START_TIME + 100),
                       nullptr },
-                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_CPU_ID, cpuid), nullptr },
+                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_CPU_ID, CPUID), nullptr },
                     { gen_marker(THREAD0, TRACE_MARKER_TYPE_SYSCALL, 131), nullptr },
-                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_TIMESTAMP, start_time + 200),
+                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_TIMESTAMP, START_TIME + 200),
                       nullptr },
-                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_CPU_ID, cpuid), nullptr },
+                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_CPU_ID, CPUID), nullptr },
                     { gen_marker(THREAD0, TRACE_MARKER_TYPE_KERNEL_EVENT, 0), nullptr },
                     { gen_marker(THREAD0, TRACE_MARKER_TYPE_SIGNAL_NUMBER, 10), nullptr },
-                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_TIMESTAMP, start_time + 300),
+                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_TIMESTAMP, START_TIME + 300),
                       nullptr },
-                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_CPU_ID, cpuid), nullptr },
+                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_CPU_ID, CPUID), nullptr },
 
                     // Trace the signal handler execution.
                     { gen_instr(THREAD0), sub },
@@ -1253,14 +1249,14 @@ test_signal_handler(void *drcontext)
                     { gen_instr(THREAD0), movz },
                     { gen_instr(THREAD0), sigreturn_svc },
 
-                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_TIMESTAMP, start_time + 400),
+                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_TIMESTAMP, START_TIME + 400),
                       nullptr },
-                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_CPU_ID, cpuid), nullptr },
+                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_CPU_ID, CPUID), nullptr },
                     { gen_marker(THREAD0, TRACE_MARKER_TYPE_SYSCALL, 139), nullptr },
                     { gen_marker(THREAD0, TRACE_MARKER_TYPE_KERNEL_XFER, 0), nullptr },
-                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_TIMESTAMP, start_time + 500),
+                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_TIMESTAMP, START_TIME + 500),
                       nullptr },
-                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_CPU_ID, cpuid), nullptr },
+                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_CPU_ID, CPUID), nullptr },
                     { gen_instr(THREAD0), cmn },
 
                     { gen_exit(THREAD0), nullptr },
@@ -1271,23 +1267,23 @@ test_signal_handler(void *drcontext)
 
     const cpuidx_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
-    const std::vector<astf_record> trace = traces.at(cpuid);
+    const std::vector<astf_record> trace = traces.at(CPUID);
 
     ASSERT_EQ(trace.size(), 16);
 
     ASSERT_EQ(trace[0].generic.type, ASTF_REC_TIMESTAMP);
-    check_timestamp(trace[0].timestamp, start_time + 200);
+    check_timestamp(trace[0].timestamp, START_TIME + 200);
 
     ASSERT_EQ(trace[1].generic.type, ASTF_REC_CONTEXT);
-    check_context(trace[1].context, vl_bytes, THREAD0);
+    check_context(trace[1].context, VL_BYTES, THREAD0);
 
     sanity_check_instruction(trace[2], BASE_ADDR, tgkill_svc);
 
     ASSERT_EQ(trace[3].generic.type, ASTF_REC_TIMESTAMP);
-    check_timestamp(trace[3].timestamp, start_time + 300);
+    check_timestamp(trace[3].timestamp, START_TIME + 300);
 
     ASSERT_EQ(trace[4].generic.type, ASTF_REC_CONTEXT);
-    check_context(trace[4].context, vl_bytes, THREAD0);
+    check_context(trace[4].context, VL_BYTES, THREAD0);
 
     sanity_check_instruction(trace[5], BASE_ADDR, sub);
     sanity_check_instruction(trace[6], BASE_ADDR, str);
@@ -1298,13 +1294,13 @@ test_signal_handler(void *drcontext)
     sanity_check_instruction(trace[11], BASE_ADDR, sigreturn_svc);
 
     ASSERT_EQ(trace[12].generic.type, ASTF_REC_TIMESTAMP);
-    check_timestamp(trace[12].timestamp, start_time + 400);
+    check_timestamp(trace[12].timestamp, START_TIME + 400);
 
     ASSERT_EQ(trace[13].generic.type, ASTF_REC_TIMESTAMP);
-    check_timestamp(trace[13].timestamp, start_time + 500);
+    check_timestamp(trace[13].timestamp, START_TIME + 500);
 
     ASSERT_EQ(trace[14].generic.type, ASTF_REC_CONTEXT);
-    check_context(trace[14].context, vl_bytes, THREAD0);
+    check_context(trace[14].context, VL_BYTES, THREAD0);
 
     sanity_check_instruction(trace[15], BASE_ADDR, cmn);
 
@@ -1319,12 +1315,12 @@ test_sve_contiguous_access(void *drcontext, instr_t *ldst, access_type_t access_
                            bool expect_page_crossing = false)
 {
     const addr_t BASE_ADDR = 0x80000000;
-    const uint64 cpuid = 5;
+    const uint64 CPUID = 5;
 
     instrlist_t *ilist = instrlist_create(drcontext);
     instrlist_append(ilist, ldst);
 
-    std::vector<memref_with_IR_t> memref_setup = generate_headers(cpuid);
+    std::vector<memref_with_IR_t> memref_setup = generate_headers(CPUID);
 
     memref_setup.push_back({ gen_instr(THREAD0), ldst });
 
@@ -1342,7 +1338,7 @@ test_sve_contiguous_access(void *drcontext, instr_t *ldst, access_type_t access_
 
     const cpuidx_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
-    const std::vector<astf_record> trace = traces.at(cpuid);
+    const std::vector<astf_record> trace = traces.at(CPUID);
 
     // The per-lane accesses are contiguous so they should have been merged and recorded
     // as a single access or two accesses if it crosses a page boundary.
@@ -1433,12 +1429,12 @@ trace_sve_scatter_gather_access(void *drcontext, instr_t *instr, bool load,
                                 uint64 size_bytes)
 {
     const addr_t BASE_ADDR = 0x80000000;
-    const uint64 cpuid = 5;
+    const uint64 CPUID = 5;
 
     instrlist_t *ilist = instrlist_create(drcontext);
     instrlist_append(ilist, instr);
 
-    std::vector<memref_with_IR_t> memref_setup = generate_headers(cpuid);
+    std::vector<memref_with_IR_t> memref_setup = generate_headers(CPUID);
     memref_setup.push_back({ gen_instr(THREAD0), instr });
     for (uint64 addr : access_addrs) {
         memref_setup.push_back({ gen_data(THREAD0, load, addr, size_bytes), nullptr });
@@ -1454,7 +1450,7 @@ trace_sve_scatter_gather_access(void *drcontext, instr_t *instr, bool load,
 
     const cpuidx_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
-    return traces.at(cpuid);
+    return traces.at(CPUID);
 }
 
 void
@@ -1544,7 +1540,7 @@ test_skip_refs(void *drcontext)
 {
     const addr_t BASE_ADDR = 0x80000000;
     const addr_t ACCESS_ADDR = 0xff80000100;
-    const uint64 cpuid = 1;
+    const uint64 CPUID = 1;
     const int NUM_LOADS = 50;
 
     instrlist_t *ilist = instrlist_create(drcontext);
@@ -1558,7 +1554,7 @@ test_skip_refs(void *drcontext)
     instrlist_append(ilist, ldrb);
     instrlist_append(ilist, branch);
 
-    std::vector<memref_with_IR_t> memref_setup = generate_headers(cpuid);
+    std::vector<memref_with_IR_t> memref_setup = generate_headers(CPUID);
 
     for (int i = 0; i < NUM_LOADS; i++) {
         memref_setup.push_back({ gen_instr(THREAD0), ldrb });
@@ -1571,7 +1567,7 @@ test_skip_refs(void *drcontext)
     append_refs(memref_setup,
                 {
                     { gen_marker(THREAD0, TRACE_MARKER_TYPE_TIMESTAMP, 2000), nullptr },
-                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_CPU_ID, cpuid), nullptr },
+                    { gen_marker(THREAD0, TRACE_MARKER_TYPE_CPU_ID, CPUID), nullptr },
                 });
 
     for (int i = 0; i < NUM_LOADS; i++) {
@@ -1591,7 +1587,7 @@ test_skip_refs(void *drcontext)
     const cpuidx_to_trace_map_t traces = process_trace(memrefs);
 
     ASSERT_EQ(traces.size(), 1);
-    const std::vector<astf_record> trace = traces.at(cpuid);
+    const std::vector<astf_record> trace = traces.at(CPUID);
 
     // The ASTF stream starts with a timestamp record and a context record.
     // Then there are two instruction records for each loop iteration. In the middle is
@@ -1602,7 +1598,7 @@ test_skip_refs(void *drcontext)
     const cpuidx_to_trace_map_t traces2 = process_trace(memrefs, /*skip_refs=*/20);
 
     ASSERT_EQ(traces2.size(), 1);
-    const std::vector<astf_record> &trace2 = traces2.at(cpuid);
+    const std::vector<astf_record> &trace2 = traces2.at(CPUID);
 
     // ASTF writer skips past the memref markers and some instructions and then waits for
     // a timestamp before turning on the tracer. The tracer always outputs a timestamp
@@ -1614,7 +1610,7 @@ test_skip_refs(void *drcontext)
         process_trace(memrefs, /*skip_refs=*/20, /*sim_refs=*/20);
 
     ASSERT_EQ(traces3.size(), 1);
-    const std::vector<astf_record> &trace3 = traces3.at(cpuid);
+    const std::vector<astf_record> &trace3 = traces3.at(CPUID);
 
     // The timestamp memref and CPU memref are processed to give a timestamp record and a
     // context record. Then every 3 memrefs in the loop results in 2 instruction records.
@@ -1628,13 +1624,13 @@ test_cores_param(void *drcontext)
     // Convert it to ASTF with the cores param set to 1 and check that
     // only one ASTF trace is produced.
     const addr_t BASE_ADDR = 0x80000000;
-    const uint64 time_on_cpu0 = 1000;
-    const uint64 time_on_cpu1 = 2000;
-    const uint64 time_on_cpu2 = 3000;
-    const uint64 vl_bytes = 256;
-    const uint64 cpu0_id = 1;
-    const uint64 cpu1_id = 2;
-    const uint64 cpu2_id = 3;
+    const uint64 TIME_ON_CPU0 = 1000;
+    const uint64 TIME_ON_CPU1 = 2000;
+    const uint64 TIME_ON_CPU2 = 3000;
+    const uint64 VL_BYTES = 256;
+    const uint64 CPU0_ID = 1;
+    const uint64 CPU1_ID = 2;
+    const uint64 CPU2_ID = 3;
 
     const opnd_t w0 = opnd_create_reg(DR_REG_W0);
     const opnd_t w1 = opnd_create_reg(DR_REG_W1);
@@ -1659,7 +1655,7 @@ test_cores_param(void *drcontext)
     instrlist_append(ilist, add5);
 
     std::vector<memref_with_IR_t> memref_setup =
-        generate_headers(cpu0_id, time_on_cpu0, vl_bytes);
+        generate_headers(CPU0_ID, TIME_ON_CPU0, VL_BYTES);
 
     append_refs(memref_setup,
                 {
@@ -1667,12 +1663,12 @@ test_cores_param(void *drcontext)
                     { gen_instr(THREAD0), add2 },
                 });
 
-    append_refs(memref_setup, generate_headers(cpu1_id, time_on_cpu1, vl_bytes, THREAD1));
+    append_refs(memref_setup, generate_headers(CPU1_ID, TIME_ON_CPU1, VL_BYTES, THREAD1));
 
     append_refs(memref_setup,
                 { { gen_instr(THREAD1), add3 }, { gen_instr(THREAD1), add4 } });
 
-    append_refs(memref_setup, generate_headers(cpu2_id, time_on_cpu2, vl_bytes, THREAD2));
+    append_refs(memref_setup, generate_headers(CPU2_ID, TIME_ON_CPU2, VL_BYTES, THREAD2));
 
     append_refs(memref_setup,
                 {
@@ -1691,7 +1687,7 @@ test_cores_param(void *drcontext)
                       /*num_cores=*/1, /*cpu_scheduling=*/false);
     ASSERT_EQ(traces.size(), 1);
 
-    // use 0 rather than cpu0_id as cpu_scheduling is turned off and everything is on core
+    // use 0 rather than CPU0_ID as cpu_scheduling is turned off and everything is on core
     // 0
     const std::vector<astf_record> cpu0_trace = traces.at(0);
 
