@@ -1439,14 +1439,6 @@ process_and_output_buffer(void *drcontext, bool skip_size_cap, bool at_thread_ex
             output_buffer(drcontext, data, data->buf_base + skip, buf_ptr, header_size);
     }
 
-    if (triggered_new_window) {
-        // We delay calling ended_tracing_func() from reached_traced_instrs_threshold()
-        // so it's *after* we updated num_refs in output_buffer().
-        if (ended_tracing_func != nullptr) {
-            ended_tracing_func(tracing_func_arg);
-        }
-    }
-
     if (file_ops_func.handoff_buf == NULL) {
 #ifndef X64
         // 32-bit relies on a memset here to avoid an extra store to zero the
@@ -1480,6 +1472,14 @@ process_and_output_buffer(void *drcontext, bool skip_size_cap, bool at_thread_ex
     if (has_tracing_windows()) {
         window = tracing_window.load(std::memory_order_acquire);
         set_local_window(drcontext, window);
+    }
+    if (triggered_new_window) {
+        // We delay calling ended_tracing_func() from reached_traced_instrs_threshold()
+        // so it's *after* we updated num_refs in output_buffer() and *after* we
+        // call set_local_window() which finalizes output files.
+        if (ended_tracing_func != nullptr) {
+            ended_tracing_func(tracing_func_arg);
+        }
     }
     BUF_PTR(data->seg_base) += append_unit_header(drcontext, BUF_PTR(data->seg_base),
                                                   dr_get_thread_id(drcontext), window);

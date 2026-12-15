@@ -14,6 +14,7 @@ create dir .*
 window_start for .*/raw/window.0001
 open file .*
 Hit tracing window #1 limit: disabling tracing.
+close file .*
 window_end for .*/raw/window.0001
 .*
 pre-DR detach.*
