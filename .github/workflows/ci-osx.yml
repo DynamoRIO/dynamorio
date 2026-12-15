@@ -53,7 +53,7 @@ defaults:
     shell: bash
 
 jobs:
-  # 64-bit OSX build with clang and run tests:
+  # Option 1: Disable brew auto-update/upgrade and drop preinstalled zstd & macOS-provided zlib.
   osx-x86-64:
     runs-on: macos-15-intel
 
@@ -73,8 +73,13 @@ jobs:
     - name: Create Build Environment
       # XXX: We should install doxygen too but it's a different version and
       # hits issues about incompatible options in the Doxyfile.
+      env:
+        HOMEBREW_NO_AUTO_UPDATE: 1
+        HOMEBREW_NO_INSTALL_UPGRADE: 1
+        HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
       run: |
-        brew install nasm zlib snappy lz4 zstd
+        brew install nasm snappy lz4
+        brew list --versions cmake zstd nasm snappy lz4 || true
 
     - name: Check if format checks are disabled
       id: are_format_checks_disabled
@@ -90,6 +95,94 @@ jobs:
         # https://github.community/t/selecting-an-xcode-version/16204/3
         # To find available versions, add the following as a step above:
         #  - run: ls -l /Applications
+        DEVELOPER_DIR: /Applications/Xcode_16.app/Contents/Developer
+        CI_TRIGGER: ${{ github.event_name }}
+        CI_BRANCH: ${{ github.ref }}
+        DISABLE_FORMAT_CHECKS: ${{ steps.are_format_checks_disabled.outputs.disable_format_checks }}
+
+  # Option 2: Cache /usr/local/Cellar/{nasm,snappy,lz4} across runs.
+  osx-x86-64-cache:
+    runs-on: macos-15-intel
+
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: true
+
+    - run: git fetch --no-tags --depth=1 origin master
+
+    - name: Get Runner Image Version
+      id: image-ver
+      run: echo "version=${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+
+    - name: Cache Homebrew packages
+      id: brew-cache
+      uses: actions/cache@v4
+      with:
+        path: |
+          /usr/local/Cellar/nasm
+          /usr/local/Cellar/snappy
+          /usr/local/Cellar/lz4
+        key: brew-${{ runner.os }}-${{ runner.arch }}-${{ steps.image-ver.outputs.version }}-nasm-snappy-lz4-v1
+
+    - name: Create Build Environment
+      env:
+        HOMEBREW_NO_AUTO_UPDATE: 1
+        HOMEBREW_NO_INSTALL_UPGRADE: 1
+        HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+      run: |
+        if [[ "${{ steps.brew-cache.outputs.cache-hit }}" == "true" ]]; then
+          brew link --force --overwrite nasm snappy lz4
+        else
+          brew install nasm snappy lz4
+        fi
+        brew list --versions cmake zstd nasm snappy lz4 || true
+
+    - name: Check if format checks are disabled
+      id: are_format_checks_disabled
+      uses: ./.github/actions/are-format-checks-disabled
+
+    - name: Run Suite
+      working-directory: ${{ github.workspace }}
+      run: ./suite/runsuite_wrapper.pl automated_ci 64_only
+      env:
+        DYNAMORIO_CROSS_AARCHXX_LINUX_ONLY: no
+        DEVELOPER_DIR: /Applications/Xcode_16.app/Contents/Developer
+        CI_TRIGGER: ${{ github.event_name }}
+        CI_BRANCH: ${{ github.ref }}
+        DISABLE_FORMAT_CHECKS: ${{ steps.are_format_checks_disabled.outputs.disable_format_checks }}
+
+  # Option 3 (comparison): HOMEBREW_NO_INSTALL_FROM_API=1 using runner's local snapshot tap.
+  osx-x86-64-no-api:
+    runs-on: macos-15-intel
+
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: true
+
+    - run: git fetch --no-tags --depth=1 origin master
+
+    - name: Create Build Environment
+      env:
+        HOMEBREW_NO_AUTO_UPDATE: 1
+        HOMEBREW_NO_INSTALL_UPGRADE: 1
+        HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+        HOMEBREW_NO_INSTALL_FROM_API: 1
+      run: |
+        ls -ld "$(brew --repository)/Library/Taps/homebrew/homebrew-core" || true
+        brew install nasm snappy lz4
+        brew list --versions cmake zstd nasm snappy lz4 || true
+
+    - name: Check if format checks are disabled
+      id: are_format_checks_disabled
+      uses: ./.github/actions/are-format-checks-disabled
+
+    - name: Run Suite
+      working-directory: ${{ github.workspace }}
+      run: ./suite/runsuite_wrapper.pl automated_ci 64_only
+      env:
+        DYNAMORIO_CROSS_AARCHXX_LINUX_ONLY: no
         DEVELOPER_DIR: /Applications/Xcode_16.app/Contents/Developer
         CI_TRIGGER: ${{ github.event_name }}
         CI_BRANCH: ${{ github.ref }}
