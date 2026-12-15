@@ -203,7 +203,7 @@ process_trace(const std::vector<memref_t> &memrefs, uint64_t skip_refs = 0,
 }
 
 std::vector<memref_with_IR_t>
-generate_markers(uint64 cpuid, uint64 time = TIME, uint64 vl_bytes = VL_BYTES,
+generate_headers(uint64 cpuid, uint64 time = TIME, uint64 vl_bytes = VL_BYTES,
                  memref_tid_t thread = THREAD0, uint64 page_size = PAGE_SIZE)
 {
     std::vector<memref_with_IR_t> memref_setup = {
@@ -245,7 +245,7 @@ basic_test(void *drcontext)
     auto ilist = instrlist_create(drcontext);
     instrlist_append(ilist, nop);
 
-    auto memref_setup = generate_markers(cpuid, time, vl_bytes);
+    auto memref_setup = generate_headers(cpuid, time, vl_bytes);
 
     append_refs(memref_setup,
                 {
@@ -303,7 +303,7 @@ trace_access(void *drcontext, instr_t *ldst, access_type_t access_type,
     auto ilist = instrlist_create(drcontext);
     instrlist_append(ilist, ldst);
 
-    auto memref_setup = generate_markers(cpuid, /*time=*/TIME, /*vl_bytes=*/VL_BYTES,
+    auto memref_setup = generate_headers(cpuid, /*time=*/TIME, /*vl_bytes=*/VL_BYTES,
                                          /*thread=*/THREAD0, page_size);
 
     memref_setup.push_back({ gen_instr(THREAD0), ldst });
@@ -654,7 +654,7 @@ test_prefetch_cache(void *drcontext, instr_t *instr, trace_type_t operation)
     auto ilist = instrlist_create(drcontext);
     instrlist_append(ilist, instr);
 
-    auto memref_setup = generate_markers(cpuid, /*time=*/1000, /*vl_bytes=*/64);
+    auto memref_setup = generate_headers(cpuid, /*time=*/1000, /*vl_bytes=*/64);
 
     append_refs(memref_setup,
                 {
@@ -770,7 +770,7 @@ test_branch(void *drcontext,
     instrlist_append(ilist, branch_target);
     instrlist_append(ilist, nop2);
 
-    auto memref_setup = generate_markers(cpuid, /*time=*/1000, /*vl_bytes=*/128);
+    auto memref_setup = generate_headers(cpuid, /*time=*/1000, /*vl_bytes=*/128);
 
     memref_setup.push_back(
         { gen_marker(THREAD0, TRACE_MARKER_TYPE_BRANCH_TARGET, 0), branch_target });
@@ -897,7 +897,7 @@ test_thread_migration(void *drcontext)
     instrlist_append(ilist, add2);
     instrlist_append(ilist, add3);
 
-    auto memref_setup = generate_markers(cpu1_id, time_on_cpu1, vl_bytes);
+    auto memref_setup = generate_headers(cpu1_id, time_on_cpu1, vl_bytes);
 
     append_refs(
         memref_setup,
@@ -978,10 +978,10 @@ test_multiple_threads(void *drcontext)
     instrlist_append(ilist, add2);
     instrlist_append(ilist, add3);
 
-    auto memref_setup = generate_markers(cpuid, time_thread1, vl_bytes, thread1);
+    auto memref_setup = generate_headers(cpuid, time_thread1, vl_bytes, thread1);
     memref_setup.push_back({ gen_instr(thread1), add1 });
 
-    append_refs(memref_setup, generate_markers(cpuid, time_thread2, vl_bytes, thread2));
+    append_refs(memref_setup, generate_headers(cpuid, time_thread2, vl_bytes, thread2));
 
     append_refs(
         memref_setup,
@@ -1062,7 +1062,7 @@ test_syscall(void *drcontext)
     instrlist_append(ilist, svc);
     instrlist_append(ilist, mov2);
 
-    auto memref_setup = generate_markers(cpuid, start_time, vl_bytes);
+    auto memref_setup = generate_headers(cpuid, start_time, vl_bytes);
 
     append_refs(memref_setup,
                 {
@@ -1214,7 +1214,7 @@ test_signal_handler(void *drcontext)
     instrlist_append(ilist, tgkill_svc);
     instrlist_append(ilist, cmn);
 
-    auto memref_setup = generate_markers(cpuid, start_time, vl_bytes);
+    auto memref_setup = generate_headers(cpuid, start_time, vl_bytes);
 
     append_refs(memref_setup,
                 {
@@ -1315,7 +1315,7 @@ test_sve_contiguous_access(void *drcontext, instr_t *ldst, access_type_t access_
     auto ilist = instrlist_create(drcontext);
     instrlist_append(ilist, ldst);
 
-    auto memref_setup = generate_markers(cpuid);
+    auto memref_setup = generate_headers(cpuid);
 
     memref_setup.push_back({ gen_instr(THREAD0), ldst });
 
@@ -1429,7 +1429,7 @@ trace_sve_scatter_gather_access(void *drcontext, instr_t *instr, bool load,
     auto ilist = instrlist_create(drcontext);
     instrlist_append(ilist, instr);
 
-    auto memref_setup = generate_markers(cpuid);
+    auto memref_setup = generate_headers(cpuid);
     memref_setup.push_back({ gen_instr(THREAD0), instr });
     for (uint64 addr : access_addrs) {
         memref_setup.push_back({ gen_data(THREAD0, load, addr, size_bytes), nullptr });
@@ -1549,7 +1549,7 @@ test_skip_refs(void *drcontext)
     instrlist_append(ilist, ldrb);
     instrlist_append(ilist, branch);
 
-    auto memref_setup = generate_markers(cpuid);
+    auto memref_setup = generate_headers(cpuid);
 
     for (int i = 0; i < NUM_LOADS; i++) {
         memref_setup.push_back({ gen_instr(THREAD0), ldrb });
@@ -1648,7 +1648,7 @@ test_cores_param(void *drcontext)
     instrlist_append(ilist, add4);
     instrlist_append(ilist, add5);
 
-    auto memref_setup = generate_markers(cpu0_id, time_on_cpu0, vl_bytes);
+    auto memref_setup = generate_headers(cpu0_id, time_on_cpu0, vl_bytes);
 
     append_refs(memref_setup,
                 {
@@ -1656,12 +1656,12 @@ test_cores_param(void *drcontext)
                     { gen_instr(THREAD0), add2 },
                 });
 
-    append_refs(memref_setup, generate_markers(cpu1_id, time_on_cpu1, vl_bytes, THREAD1));
+    append_refs(memref_setup, generate_headers(cpu1_id, time_on_cpu1, vl_bytes, THREAD1));
 
     append_refs(memref_setup,
                 { { gen_instr(THREAD1), add3 }, { gen_instr(THREAD1), add4 } });
 
-    append_refs(memref_setup, generate_markers(cpu2_id, time_on_cpu2, vl_bytes, THREAD2));
+    append_refs(memref_setup, generate_headers(cpu2_id, time_on_cpu2, vl_bytes, THREAD2));
 
     append_refs(memref_setup,
                 {
