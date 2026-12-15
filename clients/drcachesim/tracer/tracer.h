@@ -176,6 +176,8 @@ is_first_nonlabel(void *drcontext, instr_t *instr);
 
 extern std::atomic<ptr_int_t> tracing_mode;
 extern std::atomic<ptr_int_t> tracing_window;
+// Holds the most recent window for which we called ended_tracing_func.
+extern std::atomic<ptr_int_t> ended_tracing_func_window;
 extern bool attached_midway;
 extern std::atomic<uint64> attached_timestamp;
 

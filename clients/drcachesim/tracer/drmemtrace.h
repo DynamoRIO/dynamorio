@@ -257,6 +257,8 @@ typedef void (*drmemtrace_started_tracing_func_t)(int64 window_index, void *user
  * of any tracing mode, which may repeat depending on parameters.
  * drmemtrace_get_output_path() can be used to obtain the current window output
  * subdirectory when -split_windows is set to true.
+ * This end callback is guaranteed to be called before the start callback
+ * (see #drmemtrace_started_tracing_func_t) of the next window is called.
  *
  * @param[in] user_arg  The \p user_arg passed to drmemtrace_boundary_events().
  */

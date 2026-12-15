@@ -213,11 +213,23 @@ hit_instr_count_threshold(app_pc next_pc)
     }
 #endif
     dr_mutex_lock(mutex);
-    if (is_in_tracing_mode(tracing_mode.load(std::memory_order_acquire))) {
-        // Another thread already changed the mode.
-        dr_mutex_unlock(mutex);
-        return;
-    }
+    do {
+        if (is_in_tracing_mode(tracing_mode.load(std::memory_order_acquire))) {
+            // Another thread already changed the mode.
+            dr_mutex_unlock(mutex);
+            return;
+        }
+        // We do not want to invoke the start-window callback until the prior
+        // end-window callback has been called.
+        if (started_tracing_func != nullptr &&
+            ended_tracing_func_window.load(std::memory_order_acquire) + 1 <
+                tracing_window.load(std::memory_order_acquire)) {
+            dr_mutex_unlock(mutex);
+            dr_thread_yield();
+            dr_mutex_lock(mutex);
+        } else
+            break;
+    } while (true);
 #ifdef LINUX
     bool redirect_execution = false;
 #endif

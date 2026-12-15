@@ -1477,8 +1477,11 @@ process_and_output_buffer(void *drcontext, bool skip_size_cap, bool at_thread_ex
         // We delay calling ended_tracing_func() from reached_traced_instrs_threshold()
         // so it's *after* we updated num_refs in output_buffer() and *after* we
         // call set_local_window() which finalizes output files.
+        // We have synchronization at the started_tracing_func() call to avoid
+        // starting the next window until we've finished this call.
         if (ended_tracing_func != nullptr) {
             ended_tracing_func(tracing_func_arg);
+            ended_tracing_func_window.fetch_add(1, std::memory_order_release);
         }
     }
     BUF_PTR(data->seg_base) += append_unit_header(drcontext, BUF_PTR(data->seg_base),
