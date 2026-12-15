@@ -118,7 +118,7 @@ check_context(const astf_record_context &context, uint64 vl_bytes, memref_tid_t 
     ASSERT_EQ(context.pid_valid, 1);
     ASSERT_EQ(context.tid_valid, 1);
     ASSERT_EQ(context.pid, 0);
-    ASSERT_EQ(context.tid, (uint64)tid);
+    ASSERT_EQ(context.tid, static_cast<uint64>(tid));
 }
 
 // An ASTF sink implementation that collects trace reconds into a borrowed vector.
