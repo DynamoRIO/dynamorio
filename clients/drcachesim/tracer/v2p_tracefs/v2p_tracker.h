@@ -32,8 +32,12 @@
 
 /* v2p_tracker: Tracefs virtual-to-physical (V2P) page-table tracker.
  *
- * Captures initial /proc/<pid>/pagemap state and live kernel page-table updates
- * into raw/v2p.bin during drmemtrace -offline collection (Linux 5.4+, CAP_SYS_ADMIN).
+ * Tracks kernel virtual-to-physical page mappings and writes changes to raw/v2p.bin
+ * during drmemtrace -offline collection (Linux 6.8+, CAP_SYS_ADMIN). Huge-page status
+ * is determined directly from kernel page-table mapping events rather than per-frame
+ * flags such as /proc/kpageflags. Per-frame flags like KPF_THP can be set even if the
+ * pages are allocated as individual base pages in the page table (e.g., multi-size THPs
+ * in Linux 6.8+).
  */
 
 #ifndef _V2P_TRACKER_H_
@@ -81,7 +85,7 @@ private:
     destroy_v2p_table();
     void
     record_page_mapping(uint64_t timestamp_us, uint64_t aligned_vaddr,
-                        uint64_t aligned_paddr, uint64_t page_count);
+                        uint64_t aligned_paddr, uint64_t page_count, bool is_huge);
     void
     emit_event(uint64_t timestamp, uint64_t va, uint64_t pa, uint64_t pages,
                v2p_tracefs_event_type_t type);
@@ -90,22 +94,45 @@ private:
     void
     process_trace_line(const char *line);
 
+    // On 64-bit x86-64 and AArch64, one Page Middle Directory (PMD) huge page covers
+    // one full leaf page table of 8-byte entries: page_size_ / 8 base pages (512 for
+    // 4 KB base pages, 2048 for 16 KB pages, 8192 for 64 KB pages).
+    uint64_t
+    pmd_pages() const
+    {
+        return page_size_ / sizeof(uint64_t);
+    }
+    uint64_t
+    pmd_size() const
+    {
+        return pmd_pages() * page_size_;
+    }
+    uint64_t
+    pmd_order() const
+    {
+        return page_shift_ >= 3 ? page_shift_ - 3 : 0;
+    }
+
     static constexpr size_t OUT_BUF_CAP = 128;
 
     pid_t target_pid_ = 0;
+    // Host OS base page size and its log2 shift (detected at startup via dr_page_size();
+    // kept per instance so unit tests can exercise multiple page sizes on one host).
     uint64_t page_size_ = 0;
     uint64_t page_shift_ = 0;
-    // Page Middle Directory (PMD) huge-page span: base pages and bytes per PMD entry.
-    uint64_t pmd_pages_ = 0;
-    uint64_t pmd_size_ = 0;
     std::atomic<pid_t> reader_tid_ { 0 };
-    bool use_folio_anon_ = true;
-    // Offset added to tracefs clock microseconds to match DR's UTC/FILETIME epoch.
+    // Offset added to tracefs clock microseconds to match DR's UTC/FILETIME epoch
+    // (computed at startup).
     uint64_t clock_offset_us_ = 0;
-    // Base of the kernel's 64-byte struct page array (vmemmap), may be randomized by
-    // KASLR.
+    // Base of the kernel's struct page array (vmemmap), may be randomized by KASLR
+    // (detected at startup).
     uint64_t vmemmap_base_ = 0;
-    // Kernel mm_struct * address-space pointer of target_pid_.
+    // Byte size of the running kernel's struct page descriptor (detected at startup).
+    uint64_t struct_page_size_ = 0;
+    // Bitmask for PG_swapcache in struct folio::flags (detected at startup; 0 disables
+    // the swapcache check when unavailable).
+    uint64_t folio_swapcache_mask_ = 0;
+    // Kernel mm_struct * address-space pointer of target_pid_ (detected at startup).
     uint64_t tracked_mm_ = 0;
     file_t out_file_ = INVALID_FILE;
     drmemtrace_write_file_func_t write_file_func_ = nullptr;
@@ -113,12 +140,12 @@ private:
     v2p_tracefs_event_t out_buf_[OUT_BUF_CAP] = {};
     size_t out_buf_count_ = 0;
     bool write_failed_ = false;
-    int kpageflags_fd_ = -1;
     std::atomic<bool> running_ { false };
 
-    // Hashtable used to map virtual page number (vaddr >> page_shift_) to physical page
-    // and deduplicate unchanged mappings. Stored physical page addresses have bit 0 set
-    // so physical address 0 is distinct from a lookup miss.
+    // Tracks the current virtual-to-physical mapping (keyed by vaddr >> page_shift_).
+    // Only changes to these mappings are recorded in raw/v2p.bin. Stored physical page
+    // addresses set bit 0 so physical address 0 is distinct from a lookup miss. Bit 1
+    // records whether the page is currently mapped as a PMD huge page.
     hashtable_t v2p_table_ = {};
     bool v2p_table_initialized_ = false;
 };

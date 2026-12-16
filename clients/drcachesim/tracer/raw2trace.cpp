@@ -3916,6 +3916,9 @@ raw2trace_t::read_v2p_file()
     while (v2p_file_->read(reinterpret_cast<char *>(&ev), sizeof(ev))) {
         switch (ev.type) {
         case V2P_TRACEFS_EVENT_MAP:
+        // XXX i#8290: Currently applies base-page v2p translation markers; will emit
+        // huge-page markers once TRACE_MARKER_TYPE_PHYSICAL_ADDRESS_HUGE is added.
+        case V2P_TRACEFS_EVENT_MAP_HUGE:
             if (ev.page_count == 0) {
                 return "Invalid V2P_TRACEFS_EVENT_MAP entry with page count of 0 in v2p "
                        "stream";

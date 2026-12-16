@@ -6509,7 +6509,8 @@ test_v2p_tracefs_markers_for_page_size(void *drcontext, uint64_t page_size)
 
     // Mid-Buffer-2 background THP collapse remapping both CODE_VPAGE and DATA_VPAGE.
     write_v2p_tracefs_event(v2p_out, TIME_THP_MID_BUF2, THP_BASE_VPAGE,
-                            PFN_THP_BASE * page_size, THP_PAGES, V2P_TRACEFS_EVENT_MAP);
+                            PFN_THP_BASE * page_size, THP_PAGES,
+                            V2P_TRACEFS_EVENT_MAP_HUGE);
 
     // Future mapping after Buffer 3 closes (must not be applied during Buffer 3).
     write_v2p_tracefs_event(v2p_out, TIME_FUTURE_MAP, FUTURE_VPAGE,
