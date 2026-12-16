@@ -2057,12 +2057,13 @@ int main(void) {
   endif ()
 endif ()
 
-if (AARCH64)
-  # Required to build drmemtrace astf_writer tool.
-  find_library(liblzma lzma)
-endif ()
-
 if (BUILD_CLIENTS)
+  if (AARCH64)
+    find_library(liblzma lzma)
+    if (NOT liblzma)
+      message(FATAL_ERROR "liblzma is required to build astf_writer.")
+    endif ()
+  endif ()
   # Must be prior to api/docs
   add_subdirectory(clients)
 endif (BUILD_CLIENTS)
