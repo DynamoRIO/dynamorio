@@ -32,6 +32,7 @@
 
 #include "v2p_tracker.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <string.h>
 #include <unistd.h>
@@ -48,7 +49,6 @@ namespace {
 constexpr uint64_t STRUCT_PAGE_SHIFT = 6;
 
 constexpr uint64_t KPF_THP_BIT = 1ULL << 22;
-constexpr uint64_t MAX_VALID_PFN = 1ULL << 52;
 
 // Parses an unsigned 64-bit integer value following whitespace-bounded key in line.
 bool
@@ -60,13 +60,16 @@ extract_u64_field(const char *line, const char *key, uint64_t &out, int base,
         if (pos > line && *(pos - 1) != ' ' && *(pos - 1) != '\t')
             continue;
         const char *start = pos + key_len;
-        const char *fmt =
-            (base == 16 ||
-             (base == 0 && start[0] == '0' && (start[1] == 'x' || start[1] == 'X')))
-            ? "%llx"
-            : "%llu";
+        const bool has_hex_prefix =
+            start[0] == '0' && (start[1] == 'x' || start[1] == 'X');
+        const bool is_hex = (base == 16) || (base == 0 && has_hex_prefix);
+        if (is_hex && has_hex_prefix)
+            start += 2;
+        const unsigned char first = static_cast<unsigned char>(start[0]);
+        if (is_hex ? !isxdigit(first) : !isdigit(first))
+            return false;
         unsigned long long val = 0;
-        if (dr_sscanf(start, fmt, &val) != 1)
+        if (dr_sscanf(start, is_hex ? "%llx" : "%llu", &val) != 1)
             return false;
         out = static_cast<uint64_t>(val);
         return true;
@@ -81,22 +84,22 @@ extract_u64_field(const char *line, const char *key, uint64_t &out, int base,
  */
 
 void
-v2p_tracker_t::destroy_page_table()
+v2p_tracker_t::destroy_v2p_table()
 {
-    if (page_table_initialized_) {
-        drhashtable_delete(&current_page_table_);
-        page_table_initialized_ = false;
+    if (v2p_table_initialized_) {
+        drhashtable_delete(&v2p_table_);
+        v2p_table_initialized_ = false;
     }
 }
 
-// Updates current_page_table_ for [aligned_vaddr, +page_count * page_size_) and writes
-// a V2P_TRACEFS_EVENT_MAP event whenever at least one covered base page changed
-// physical frame.
+// Updates v2p_table_ for [aligned_vaddr, +page_count * page_size_) and writes a
+// V2P_TRACEFS_EVENT_MAP event whenever at least one covered base page changed physical
+// frame.
 void
 v2p_tracker_t::record_page_mapping(uint64_t timestamp_us, uint64_t aligned_vaddr,
                                    uint64_t aligned_paddr, uint64_t page_count)
 {
-    if (page_count == 0 || !page_table_initialized_)
+    if (page_count == 0 || page_size_ == 0 || !v2p_table_initialized_)
         return;
     bool changed = false;
     for (uint64_t i = 0; i < page_count; ++i) {
@@ -105,8 +108,8 @@ v2p_tracker_t::record_page_mapping(uint64_t timestamp_us, uint64_t aligned_vaddr
         // Set bit 0 so physical address 0 is distinct from a lookup miss (NULL); all
         // physical page addresses are page-aligned so bit 0 is always free.
         void *encoded_pa = reinterpret_cast<void *>(pa | 1);
-        void *prev = drhashtable_add_replace(&current_page_table_,
-                                             reinterpret_cast<void *>(va), encoded_pa);
+        void *prev = drhashtable_add_replace(
+            &v2p_table_, reinterpret_cast<void *>(va >> page_shift_), encoded_pa);
         if (prev != encoded_pa)
             changed = true;
     }
@@ -119,12 +122,12 @@ v2p_tracker_t::record_page_mapping(uint64_t timestamp_us, uint64_t aligned_vaddr
 // Appends a v2p_tracefs_event_t entry to out_buf_, flushing to out_file_ when the
 // batch buffer fills.
 void
-v2p_tracker_t::emit_event(uint64_t ts, uint64_t va, uint64_t pa, uint64_t pages,
+v2p_tracker_t::emit_event(uint64_t timestamp, uint64_t va, uint64_t pa, uint64_t pages,
                           v2p_tracefs_event_type_t type)
 {
-    if (out_file_ == INVALID_FILE)
+    if (out_file_ == INVALID_FILE || write_failed_)
         return;
-    out_buf_[out_buf_count_++] = { ts, va, pa, pages, type };
+    out_buf_[out_buf_count_++] = { timestamp, va, pa, pages, type };
     if (out_buf_count_ == OUT_BUF_CAP)
         flush_out_buf();
 }
@@ -134,43 +137,56 @@ v2p_tracker_t::emit_event(uint64_t ts, uint64_t va, uint64_t pa, uint64_t pages,
 void
 v2p_tracker_t::flush_out_buf()
 {
-    if (out_file_ == INVALID_FILE || write_file_func_ == nullptr || out_buf_count_ == 0) {
+    if (out_file_ == INVALID_FILE || write_file_func_ == nullptr || write_failed_ ||
+        out_buf_count_ == 0) {
         out_buf_count_ = 0;
         return;
     }
-    const int saved_errno = errno;
     const char *ptr = reinterpret_cast<const char *>(out_buf_);
     size_t rem = out_buf_count_ * sizeof(v2p_tracefs_event_t);
     out_buf_count_ = 0;
     while (rem > 0) {
         errno = 0;
         ssize_t n = write_file_func_(out_file_, ptr, rem);
+        // Direct DR syscalls return -EINTR; custom write callbacks may return -1 with
+        // errno set to EINTR.
         if (n == -EINTR || (n < 0 && errno == EINTR))
             continue;
-        if (n <= 0)
+        if (n <= 0) {
+            write_failed_ = true;
+            dr_fprintf(STDERR,
+                       "v2p_tracker: failed to write raw/v2p.bin (ret=%zd, errno=%d); "
+                       "stopping further v2p log writes\n",
+                       n, errno);
             break;
+        }
         ptr += n;
         rem -= static_cast<size_t>(n);
     }
-    errno = saved_errno;
 }
 
-// Destroys the page table, appends the trailing V2P_TRACEFS_EVENT_END sentinel, flushes
-// buffered events, and closes the output file.
+// Flushes any remaining events and writes the trailing V2P_TRACEFS_EVENT_END sentinel
+// when stopping an active capture, then releases the v2p table and open descriptors.
 void
 v2p_tracker_t::stop()
 {
-    if (!running_.exchange(false, std::memory_order_acq_rel))
-        return;
-    destroy_page_table();
+    const bool was_running = running_.exchange(false, std::memory_order_acq_rel);
+    destroy_v2p_table();
 
-    // Write the end-of-stream sentinel and flush before closing raw/v2p.bin.
     if (out_file_ != INVALID_FILE) {
-        emit_event(0, 0, 0, 0, V2P_TRACEFS_EVENT_END);
-        flush_out_buf();
+        if (was_running && !write_failed_) {
+            emit_event(0, 0, 0, 0, V2P_TRACEFS_EVENT_END);
+            flush_out_buf();
+        }
         if (close_file_func_ != nullptr)
             close_file_func_(out_file_);
         out_file_ = INVALID_FILE;
+    }
+    out_buf_count_ = 0;
+    write_failed_ = false;
+    if (kpageflags_fd_ >= 0) {
+        close(kpageflags_fd_);
+        kpageflags_fd_ = -1;
     }
 }
 
@@ -218,14 +234,14 @@ v2p_tracker_t::process_trace_line(const char *line)
 
     // Find the whitespace separating the flags from <secs>.<usecs>: and ignore any
     // page faults generated by the reader thread itself (<comm>-<tid> [<cpu>]).
-    const char *ts_p =
+    const char *timestamp_p =
         static_cast<const char *>(memrchr(line, ' ', static_cast<size_t>(ev - line)));
-    if (ts_p == nullptr)
+    if (timestamp_p == nullptr)
         return;
     pid_t rtid = reader_tid_.load(std::memory_order_acquire);
     if (rtid > 0) {
         const char *bracket = static_cast<const char *>(
-            memrchr(line, '[', static_cast<size_t>(ts_p - line)));
+            memrchr(line, '[', static_cast<size_t>(timestamp_p - line)));
         if (bracket != nullptr) {
             const char *dash = static_cast<const char *>(
                 memrchr(line, '-', static_cast<size_t>(bracket - line)));
@@ -240,10 +256,11 @@ v2p_tracker_t::process_trace_line(const char *line)
     // Parse the <secs>.<usecs>: kernel clock timestamp and convert to DR UTC micros.
     unsigned long long secs = 0, usecs = 0;
     char colon = '\0';
-    if (dr_sscanf(ts_p + 1, "%llu.%llu%c", &secs, &usecs, &colon) != 3 || colon != ':') {
+    if (dr_sscanf(timestamp_p + 1, "%llu.%llu%c", &secs, &usecs, &colon) != 3 ||
+        colon != ':') {
         return;
     }
-    uint64_t ts_us = secs * 1000000ULL + usecs + clock_offset_us_;
+    uint64_t timestamp_us = secs * 1000000ULL + usecs + clock_offset_us_;
 
     // Verify mm == tracked_mm_ and translate page= to its physical frame number.
     uint64_t mm = 0, page_ptr = 0, vaddr = 0;
@@ -253,7 +270,7 @@ v2p_tracker_t::process_trace_line(const char *line)
         return;
     }
     uint64_t pfn = (page_ptr - vmemmap_base_) >> STRUCT_PAGE_SHIFT;
-    if (pfn >= MAX_VALID_PFN)
+    if (page_size_ == 0 || pfn > UINT64_MAX / page_size_)
         return;
 
     // Determine how many contiguous base pages this event maps. anon_pmd always maps a
@@ -274,9 +291,11 @@ v2p_tracker_t::process_trace_line(const char *line)
             TESTANY(KPF_THP_BIT, kpf);
     }
 
+    if (!is_pmd_thp && (nr == 0 || nr > pmd_pages_))
+        return;
     uint64_t align_size = is_pmd_thp ? pmd_size_ : page_size_;
     uint64_t pages = is_pmd_thp ? pmd_pages_ : nr;
-    record_page_mapping(ts_us, ALIGN_BACKWARD(vaddr, align_size),
+    record_page_mapping(timestamp_us, ALIGN_BACKWARD(vaddr, align_size),
                         ALIGN_BACKWARD(pfn * page_size_, align_size), pages);
 }
 

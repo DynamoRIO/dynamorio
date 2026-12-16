@@ -68,22 +68,22 @@ public:
     ~v2p_tracker_t()
     {
         stop();
-        destroy_page_table();
     }
 
-    // Destroys the page table, appends the trailing V2P_TRACEFS_EVENT_END sentinel,
-    // flushes buffered events, and closes the output file.
+    // Flushes any remaining events and writes the trailing V2P_TRACEFS_EVENT_END
+    // sentinel when stopping an active capture, then releases the v2p table and open
+    // descriptors.
     void
     stop();
 
 private:
     void
-    destroy_page_table();
+    destroy_v2p_table();
     void
     record_page_mapping(uint64_t timestamp_us, uint64_t aligned_vaddr,
                         uint64_t aligned_paddr, uint64_t page_count);
     void
-    emit_event(uint64_t ts, uint64_t va, uint64_t pa, uint64_t pages,
+    emit_event(uint64_t timestamp, uint64_t va, uint64_t pa, uint64_t pages,
                v2p_tracefs_event_type_t type);
     void
     flush_out_buf();
@@ -94,6 +94,8 @@ private:
 
     pid_t target_pid_ = 0;
     uint64_t page_size_ = 0;
+    uint64_t page_shift_ = 0;
+    // Page Middle Directory (PMD) huge-page span: base pages and bytes per PMD entry.
     uint64_t pmd_pages_ = 0;
     uint64_t pmd_size_ = 0;
     std::atomic<pid_t> reader_tid_ { 0 };
@@ -110,13 +112,15 @@ private:
     drmemtrace_close_file_func_t close_file_func_ = nullptr;
     v2p_tracefs_event_t out_buf_[OUT_BUF_CAP] = {};
     size_t out_buf_count_ = 0;
+    bool write_failed_ = false;
     int kpageflags_fd_ = -1;
     std::atomic<bool> running_ { false };
 
-    // Hashtable used to map virtual page to physical page and deduplicate unchanged
-    // mappings.
-    hashtable_t current_page_table_ = {};
-    bool page_table_initialized_ = false;
+    // Hashtable used to map virtual page number (vaddr >> page_shift_) to physical page
+    // and deduplicate unchanged mappings. Stored physical page addresses have bit 0 set
+    // so physical address 0 is distinct from a lookup miss.
+    hashtable_t v2p_table_ = {};
+    bool v2p_table_initialized_ = false;
 };
 
 } // namespace drmemtrace
