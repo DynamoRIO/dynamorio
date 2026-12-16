@@ -293,6 +293,8 @@ enum access_type_t {
     READS_AND_WRITES_MEMORY = READS_MEMORY | WRITES_MEMORY,
 };
 
+// Create a trace that includes the load/store instruction ldst.
+// The caller is responsible for destroying ldst.
 std::vector<astf_record>
 trace_access(void *drcontext, instr_t *ldst, access_type_t access_type,
              uint64 access_addr, uint64 size_bytes, uint64 page_size = PAGE_SIZE)
