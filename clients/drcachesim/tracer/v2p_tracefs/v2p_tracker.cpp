@@ -94,11 +94,13 @@ parse_ftrace_header(const char *line, pid_t &tid_out, uint64_t &timestamp_us_out
 {
     for (const char *p = line; (p = strstr(p, ": ")) != nullptr; p += 2) {
         // Check that "<event_name>:" immediately follows ": ".
-        const char *ev_name = p + 2;
-        const char *ev_end = ev_name;
-        while (*ev_end != '\0' && *ev_end != ':' && *ev_end != ' ' && *ev_end != '\t')
-            ++ev_end;
-        if (ev_end == ev_name || *ev_end != ':')
+        const char *event_name = p + 2;
+        const char *event_end = event_name;
+        while (*event_end != '\0' && *event_end != ':' && *event_end != ' ' &&
+               *event_end != '\t') {
+            ++event_end;
+        }
+        if (event_end == event_name || *event_end != ':')
             continue;
 
         // Check that "<secs>.<usecs>" immediately precedes ": " after whitespace.
@@ -148,9 +150,9 @@ parse_ftrace_header(const char *line, pid_t &tid_out, uint64_t &timestamp_us_out
         }
 
         timestamp_us_out = secs * 1000000ULL + usecs;
-        event_name_out = ev_name;
-        event_len_out = static_cast<size_t>(ev_end - ev_name);
-        args_out = ev_end + 1;
+        event_name_out = event_name;
+        event_len_out = static_cast<size_t>(event_end - event_name);
+        args_out = event_end + 1;
         return true;
     }
     return false;

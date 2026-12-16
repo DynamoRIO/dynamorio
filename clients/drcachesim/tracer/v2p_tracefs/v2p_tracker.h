@@ -63,7 +63,7 @@ namespace dynamorio {
 namespace drmemtrace {
 
 // Manages the isolated kernel tracefs instance and background trace_pipe reader,
-// snapshots /proc/<pid>/pagemap, maintains the live page table, and writes
+// snapshots /proc/<pid>/pagemap, maintains the live v2p table, and writes
 // timestamped v2p_tracefs_event_t entries to raw/v2p.bin.
 class v2p_tracker_t {
 public:
