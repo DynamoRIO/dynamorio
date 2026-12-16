@@ -30,11 +30,29 @@
  * DAMAGE.
  */
 
-/* Regression test for multi-threaded tracing window boundary callbacks:
- * verifies that when one thread triggers the end of a tracing window and another
- * thread reaches the instruction count threshold to start the next window before
- * the old window's end callback has been called (or finished), the start callback
- * of the new window waits for the end callback of the old window.
+/* Regression test for multi-threaded tracing window boundary callbacks.  Verifies
+ * that when one thread triggers the end of a tracing window but another thread
+ * then reaches the start the next window before the old window's end callback has
+ * been called, the start callback of the new window waits for the end callback of
+ * the old window.
+ *
+ * The two threads in this test, the "main" thread and the "counter" thread,
+ * are coordinated as follows:
+ *
+ * Main thread: runs do_some_work() while a window is active so it is the thread that
+ * hits -trace_for_instrs and ends the window. Its replaced local_close_file() hook
+ * (called after DR switches to counting mode, before window_end()) wakes the counter
+ * thread and sleeps, giving the counter thread time to hit -retrace_every_instrs
+ * while window_end() has not yet run.
+ *
+ * Counter thread: sleeps during tracing windows, then spins in a tight loop when
+ * woken so it hits -retrace_every_instrs and tries to start the next window (which
+ * must block until the main thread finishes window_end()).
+ *
+ * window_start() / window_end(): check that the callbacks fire in order, the output
+ * path matches the current window, and drmemtrace_get_bytes_written() keeps
+ * increasing. window_end() also sleeps to make sure the next window_start() waits
+ * for it to finish.
  */
 
 #include "test_helpers.h"
