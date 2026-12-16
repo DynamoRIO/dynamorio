@@ -4527,6 +4527,7 @@ if (BUILD_CLIENTS)
 
     if (AARCH64)
       # Test astf_writer.
+      # TODO i#8298: Run trcheck on the produced astf files where available.
       torunonly_drcacheoff(astf_writer ${ci_shared_app} "" "@-tool@astf_writer@-cpu_scheduling" "")
 
       # Test astf_writer with multi-threaded app.
