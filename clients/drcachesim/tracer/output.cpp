@@ -158,7 +158,8 @@ reached_traced_instrs_threshold(void *drcontext)
     bool res = false;
     per_thread_t *data = (per_thread_t *)drmgr_get_tls_field(drcontext, tls_idx);
     dr_mutex_lock(mutex);
-    if (get_local_window(data) != tracing_window.load(std::memory_order_acquire)) {
+    if (get_local_window(data) != tracing_window.load(std::memory_order_acquire) ||
+        tracing_mode.load(std::memory_order_acquire) != BBDUP_MODE_TRACE) {
         // Another thread already changed the mode.
         dr_mutex_unlock(mutex);
         return res;
@@ -169,6 +170,14 @@ reached_traced_instrs_threshold(void *drcontext)
     // (If -retrace_every_instrs is not set and we're not going to trace
     // again, we still use a counting mode for simplicity of not adding
     // yet another mode.)
+
+    // Disable tracing and reset the instruction counter *before* incrementing
+    // tracing_window (and before NOTIFY's syscall) so another thread observing
+    // the new tracing_window cannot update its local window and still see
+    // BBDUP_MODE_TRACE or a stale cur_window_instr_count for the not-yet-started
+    // next window.
+    tracing_mode.store(BBDUP_MODE_COUNT, std::memory_order_release);
+    cur_window_instr_count.store(0, std::memory_order_release);
 
     // No need to append TRACE_MARKER_TYPE_WINDOW_ID: the next buffer will have
     // one in its header.
@@ -182,9 +191,6 @@ reached_traced_instrs_threshold(void *drcontext)
     res = true;
     // We delay creating a new ouput dir until tracing is enabled again, to avoid
     // an empty final dir.
-    DR_ASSERT(tracing_mode.load(std::memory_order_acquire) == BBDUP_MODE_TRACE);
-    tracing_mode.store(BBDUP_MODE_COUNT, std::memory_order_release);
-    cur_window_instr_count.store(0, std::memory_order_release);
     dr_mutex_unlock(mutex);
     return res;
 }

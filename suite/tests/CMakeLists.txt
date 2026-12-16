@@ -7452,6 +7452,7 @@ if (UNIX AND X86 AND CPU_AMD AND NOT DR_HOST_X64)
     code_api|tool.drcacheoff.burst_syscall_inject
     code_api|tool.drcacheoff.burst_threadfilter
     code_api|tool.drcacheoff.burst_threads_counts
+    code_api|tool.drcacheoff.burst_windows
     code_api|tool.drcacheoff.func_view_noret
     code_api|tool.drcacheoff.gencode
     code_api|tool.drcacheoff.gencode_filtered

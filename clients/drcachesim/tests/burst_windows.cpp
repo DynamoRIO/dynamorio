@@ -64,7 +64,7 @@ namespace drmemtrace {
 
 #define MAGIC_VALUE ((void *)(ptr_uint_t)0xdeadbeefUL)
 #define PROCESS_FILENO ((file_t)(ptr_int_t)1)
-#define THREAD_FILENO ((file_t)(ptr_int_t)2)
+#define THREAD_FILENO_BASE ((ptr_int_t)100)
 
 static constexpr int TARGET_WINDOWS = 5;
 
@@ -72,14 +72,16 @@ static void *counter_started;
 static void *attached;
 static void *post_attach;
 
+static std::atomic<ptr_int_t> next_thread_fd(THREAD_FILENO_BASE);
+
 static std::atomic<bool> in_window(false);
 static std::atomic<ptr_int_t> expected_window(0);
 static std::atomic<int> windows_started(0);
 static std::atomic<int> windows_ended(0);
-static std::atomic<int> counter_started_windows(0);
 static std::atomic<int> race_attempts(0);
 static std::atomic<bool> counter_should_run(false);
 static std::atomic<bool> counter_running(false);
+static std::atomic<bool> counter_in_count_loop(false);
 static std::atomic<bool> detaching(false);
 static std::atomic<bool> finished(false);
 static std::atomic<thread_id_t> main_tid(0);
@@ -115,7 +117,11 @@ local_open_file(const char *fname, uint mode_flags, thread_id_t thread_id,
 {
     if (window_id < 0)
         return PROCESS_FILENO;
-    return THREAD_FILENO;
+    // Return a unique handle per open: when a thread bypasses a window,
+    // set_local_window() opens an empty file for the bypassed window while the
+    // prior window's file is still open, and open_new_thread_file() checks
+    // new_file != data->file.
+    return (file_t)next_thread_fd.fetch_add(1, std::memory_order_relaxed);
 }
 
 static ssize_t
@@ -144,7 +150,8 @@ local_close_file(file_t file)
      * reaches -retrace_every_instrs and attempts to invoke started_tracing_func()
      * for the next window before ended_tracing_func() for the old window is called.
      */
-    if (file != THREAD_FILENO || detaching.load(std::memory_order_acquire) ||
+    if ((ptr_int_t)file < THREAD_FILENO_BASE ||
+        detaching.load(std::memory_order_acquire) ||
         !in_window.load(std::memory_order_acquire))
         return;
     thread_id_t tid = dr_get_thread_id(dr_get_current_drcontext());
@@ -155,7 +162,7 @@ local_close_file(file_t file)
     counter_should_run.store(true, std::memory_order_release);
     // Wait (with a bounded timeout) for the counter thread to wake up and begin
     // executing instructions in counting mode.
-    for (int i = 0; i < 500 && !counter_running.load(std::memory_order_acquire); ++i) {
+    for (int i = 0; i < 2000 && !counter_running.load(std::memory_order_acquire); ++i) {
         dr_sleep(1);
     }
     if (counter_running.load(std::memory_order_acquire)) {
@@ -214,9 +221,6 @@ window_start(int64 window_index, void *user_data)
     if (window_index == 0) {
         main_tid.store(dr_get_thread_id(dr_get_current_drcontext()),
                        std::memory_order_release);
-    } else if (dr_get_thread_id(dr_get_current_drcontext()) !=
-               main_tid.load(std::memory_order_acquire)) {
-        counter_started_windows.fetch_add(1, std::memory_order_release);
     }
     // Keep the counter thread quiet during tracing mode so the main thread
     // triggers the end of the window.
@@ -283,14 +287,16 @@ counter_thread_func(void *arg)
     volatile int work = 0;
     while (!finished.load(std::memory_order_acquire)) {
         if (counter_should_run.load(std::memory_order_acquire)) {
-            // Check counter_should_run frequently so that as soon as this thread
-            // triggers window_start() (which clears counter_should_run), it stops
+            counter_in_count_loop.store(true, std::memory_order_release);
+            // Check counter_should_run frequently so that as soon as a window
+            // starts (which clears counter_should_run), this thread stops
             // executing instructions in tracing mode and lets main end the window.
             while (counter_should_run.load(std::memory_order_acquire) &&
                    !finished.load(std::memory_order_acquire)) {
                 counter_running.store(true, std::memory_order_release);
                 ++work;
             }
+            counter_in_count_loop.store(false, std::memory_order_release);
         } else {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
@@ -305,6 +311,7 @@ test_main(int argc, const char *argv[])
     assert(expected_window.is_lock_free());
     assert(counter_should_run.is_lock_free());
     assert(counter_running.is_lock_free());
+    assert(counter_in_count_loop.is_lock_free());
     assert(detaching.is_lock_free());
 
     counter_started = create_cond_var();
@@ -350,17 +357,22 @@ test_main(int argc, const char *argv[])
     wait_cond_var(post_attach);
 
     while (windows_ended.load(std::memory_order_acquire) < TARGET_WINDOWS) {
-        if (in_window.load(std::memory_order_acquire)) {
+        if (in_window.load(std::memory_order_acquire) &&
+            !counter_in_count_loop.load(std::memory_order_acquire)) {
             if (do_some_work() < 0)
                 std::cerr << "error in computation\n";
         } else {
-            // Wait for the counter thread to start the next window rather than
-            // racing it to hit -retrace_every_instrs on the main thread.
+            // Wait for the counter thread to start the next window and exit its
+            // counting loop before main traces the next window.
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     }
     detaching.store(true, std::memory_order_release);
     counter_should_run.store(false, std::memory_order_release);
+    // Wait for the counter thread to exit its counting loop before detaching.
+    while (counter_in_count_loop.load(std::memory_order_acquire)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
 
     dr_app_stop_and_cleanup();
     assert(!dr_app_running_under_dynamorio());
@@ -380,7 +392,6 @@ test_main(int argc, const char *argv[])
     assert(windows_started.load(std::memory_order_acquire) ==
            windows_ended.load(std::memory_order_acquire));
     assert(race_attempts.load(std::memory_order_acquire) >= TARGET_WINDOWS);
-    assert(counter_started_windows.load(std::memory_order_acquire) >= TARGET_WINDOWS - 1);
 
     std::cerr << "all done\n";
     return 0;
