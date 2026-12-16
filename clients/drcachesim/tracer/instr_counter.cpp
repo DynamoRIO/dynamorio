@@ -226,7 +226,7 @@ hit_instr_count_threshold(app_pc next_pc)
         // mutex too long causes contention because it's used for all our
         // triggers and threads need to be able to quickly acquire it and check
         // whether they were the first to trigger.
-        if (started_tracing_func != nullptr && ended_tracing_func != nullptr &&
+        if (ended_tracing_func != nullptr &&
             ended_tracing_func_window.load(std::memory_order_acquire) + 1 <
                 tracing_window.load(std::memory_order_acquire)) {
             dr_mutex_unlock(mutex);
