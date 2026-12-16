@@ -52,7 +52,7 @@ namespace drmemtrace {
  * in the order they are present in the DrMemtrace. It creates one ASTF trace
  * per CPU, and can use either the CPU information from DrMemtrace or remap
  * the CPUs using the CPU scheduling option provided by the DrCachesim
- * simulator_t object
+ * simulator_t object.
  */
 analysis_tool_t *
 astf_writer_create(bool cpu_scheduling, unsigned int num_cores, uint64_t skip_refs,
