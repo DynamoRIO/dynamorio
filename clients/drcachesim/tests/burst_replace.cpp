@@ -225,6 +225,11 @@ window_end(void *user_data)
     buf[wrote == size ? wrote - 1 : wrote] = '\0';
     assert(strstr(buf, "burst_replace") != nullptr);
     dr_global_free(buf, size);
+
+    static uint64 last_bytes_written = 0;
+    // Ensure every window has the count increased.
+    assert(drmemtrace_get_bytes_written() > last_bytes_written);
+    last_bytes_written = drmemtrace_get_bytes_written();
 }
 
 static void
@@ -295,7 +300,10 @@ test_main(int argc, const char *argv[])
                    // Enable windows to test bounds callbacks.
                    // We expect over 100K instrs, so these cadences should give us
                    // at least 4 windows.
-                   "-trace_for_instrs 25K -retrace_every_instrs 25K "
+                   // We only trace for 5K instructions to test
+                   // drmemtrace_get_bytes_written() for a single buffer where the
+                   // window end trigger might be before the data is output.
+                   "-trace_for_instrs 5K -retrace_every_instrs 25K "
                    // Ensure the window events are called even w/o align_endpoints.
                    "-no_align_endpoints'"))
         std::cerr << "failed to set env var!\n";

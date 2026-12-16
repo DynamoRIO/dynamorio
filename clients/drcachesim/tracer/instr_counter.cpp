@@ -184,6 +184,26 @@ instr_count_threshold()
     return DELAY_FOREVER_THRESHOLD;
 }
 
+void
+reset_instr_count()
+{
+    uint64 init_val = 0;
+#if defined(AARCH64) && defined(DELAYED_CHECK_INLINED)
+    uint64 threshold = instr_count_threshold();
+    if (threshold <= DELAY_EXACT_THRESHOLD) {
+        /* By counting down to < 0, we can avoid clobbering aflags in our comparison. */
+        init_val = threshold - 1;
+    }
+#endif
+#ifdef X64
+    dr_atomic_store64((volatile int64 *)&instr_count, static_cast<int64>(init_val));
+#else
+    // dr_atomic_store64 is not implemented for 32-bit, and it's technically not
+    // portably safe to take the address of std::atomic, so we rely on our mutex.
+    instr_count = init_val;
+#endif
+}
+
 // Enables tracing if we've reached the delay point.
 // For tracing windows going in the reverse direction and disabling tracing,
 // see reached_traced_instrs_threshold(). On Linux, call this function only from a clean
@@ -213,11 +233,28 @@ hit_instr_count_threshold(app_pc next_pc)
     }
 #endif
     dr_mutex_lock(mutex);
-    if (is_in_tracing_mode(tracing_mode.load(std::memory_order_acquire))) {
-        // Another thread already changed the mode.
-        dr_mutex_unlock(mutex);
-        return;
-    }
+    do {
+        if (is_in_tracing_mode(tracing_mode.load(std::memory_order_acquire))) {
+            // Another thread already changed the mode.
+            dr_mutex_unlock(mutex);
+            return;
+        }
+        // We do not want to invoke the start-window callback until the prior
+        // end-window callback has been called.
+        // Synchronizing here is superior to holding the mutex at the end-window
+        // point until we've finished writing out all the data, as holding the
+        // mutex too long causes contention because it's used for all our
+        // triggers and threads need to be able to quickly acquire it and check
+        // whether they were the first to trigger.
+        if (ended_tracing_func != nullptr &&
+            ended_tracing_func_window.load(std::memory_order_acquire) + 1 <
+                tracing_window.load(std::memory_order_acquire)) {
+            dr_mutex_unlock(mutex);
+            dr_thread_yield();
+            dr_mutex_lock(mutex);
+        } else
+            break;
+    } while (true);
 #ifdef LINUX
     bool redirect_execution = false;
 #endif
@@ -258,13 +295,7 @@ hit_instr_count_threshold(app_pc next_pc)
                              tracing_func_arg);
     }
     // Reset for -retrace_every_instrs.
-#ifdef X64
-    dr_atomic_store64((volatile int64 *)&instr_count, 0);
-#else
-    // dr_atomic_store64 is not implemented for 32-bit, and it's technically not
-    // portably safe to take the address of std::atomic, so we rely on our mutex.
-    instr_count = 0;
-#endif
+    reset_instr_count();
     DR_ASSERT(tracing_mode.load(std::memory_order_acquire) == BBDUP_MODE_COUNT);
 
     if (op_L0_filter_until_instrs.get_value())
@@ -642,6 +673,7 @@ event_inscount_init(client_id_t id)
 {
     client_id = id;
     init_irregular_trace_windows();
+    reset_instr_count();
     DR_ASSERT(std::atomic_is_lock_free(&reached_trace_after_instrs));
 }
 

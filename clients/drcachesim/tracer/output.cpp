@@ -152,15 +152,17 @@ count_traced_instrs(void *drcontext, uintptr_t toadd, uint64 trace_for_instrs)
 }
 
 // Does not update the local window.
-static void
+static bool
 reached_traced_instrs_threshold(void *drcontext)
 {
+    bool res = false;
     per_thread_t *data = (per_thread_t *)drmgr_get_tls_field(drcontext, tls_idx);
     dr_mutex_lock(mutex);
-    if (get_local_window(data) != tracing_window.load(std::memory_order_acquire)) {
+    if (get_local_window(data) != tracing_window.load(std::memory_order_acquire) ||
+        tracing_mode.load(std::memory_order_acquire) != BBDUP_MODE_TRACE) {
         // Another thread already changed the mode.
         dr_mutex_unlock(mutex);
-        return;
+        return res;
     }
     // We've reached the end of our window.
     // We do not attempt a proactive synchronous flush of other threads'
@@ -168,6 +170,15 @@ reached_traced_instrs_threshold(void *drcontext)
     // (If -retrace_every_instrs is not set and we're not going to trace
     // again, we still use a counting mode for simplicity of not adding
     // yet another mode.)
+
+    // Disable tracing and reset the instruction counters *before* incrementing
+    // tracing_window (and before NOTIFY's syscall) so another thread observing
+    // the new tracing_window cannot update its local window and still see
+    // BBDUP_MODE_TRACE or a stale cur_window_instr_count for the not-yet-started
+    // next window.
+    reset_instr_count();
+    tracing_mode.store(BBDUP_MODE_COUNT, std::memory_order_release);
+    cur_window_instr_count.store(0, std::memory_order_release);
 
     // No need to append TRACE_MARKER_TYPE_WINDOW_ID: the next buffer will have
     // one in its header.
@@ -177,15 +188,12 @@ reached_traced_instrs_threshold(void *drcontext)
     ptr_int_t prior_window = tracing_window.fetch_add(1, std::memory_order_release);
 
     NOTIFY(0, "Hit tracing window #%zd limit: disabling tracing.\n", prior_window);
-    if (ended_tracing_func != nullptr) {
-        ended_tracing_func(tracing_func_arg);
-    }
+    // We delay calling ended_tracing_func() so it's *after* we update num_refs.
+    res = true;
     // We delay creating a new ouput dir until tracing is enabled again, to avoid
     // an empty final dir.
-    DR_ASSERT(tracing_mode.load(std::memory_order_acquire) == BBDUP_MODE_TRACE);
-    tracing_mode.store(BBDUP_MODE_COUNT, std::memory_order_release);
-    cur_window_instr_count.store(0, std::memory_order_release);
     dr_mutex_unlock(mutex);
+    return res;
 }
 
 /***************************************************************************
@@ -1000,8 +1008,11 @@ output_buffer(void *drcontext, per_thread_t *data, byte *buf_base, byte *buf_ptr
     DR_ASSERT(span % instru->sizeof_entry() == 0);
     uint current_num_refs = (uint)(span / instru->sizeof_entry());
     data->num_refs += current_num_refs;
+    num_refs.fetch_add(current_num_refs, std::memory_order_release);
     uintptr_t mode = tracing_mode.load(std::memory_order_acquire);
-    if (mode != BBDUP_MODE_L0_FILTER)
+    if (mode == BBDUP_MODE_L0_FILTER)
+        num_filter_refs.fetch_add(current_num_refs, std::memory_order_release);
+    else
         data->bytes_written += buf_ptr - pipe_start;
     bool is_v2p = false;
     if (buf_base >= data->v2p_buf &&
@@ -1208,7 +1219,7 @@ process_and_output_buffer(void *drcontext, bool skip_size_cap, bool at_thread_ex
     byte *mem_ref, *buf_ptr;
     byte *redzone;
     bool do_write = true;
-    uint current_num_refs = 0;
+    bool triggered_new_window = false;
 
     if (op_offline.get_value() && data->file == INVALID_FILE) {
         // We've delayed opening a new window file to avoid an empty final file.
@@ -1423,15 +1434,14 @@ process_and_output_buffer(void *drcontext, bool skip_size_cap, bool at_thread_ex
                 }
                 // Update the global window, but not the local so we can place the rest
                 // of this buffer into the same local window.
-                reached_traced_instrs_threshold(drcontext);
+                triggered_new_window = reached_traced_instrs_threshold(drcontext);
             }
         }
         size_t skip = 0;
         if (op_use_physical.get_value()) {
             skip = process_buffer_for_physaddr(drcontext, data, header_size, buf_ptr);
         }
-        current_num_refs +=
-            output_buffer(drcontext, data, data->buf_base + skip, buf_ptr, header_size);
+        output_buffer(drcontext, data, data->buf_base + skip, buf_ptr, header_size);
     }
 
     if (file_ops_func.handoff_buf == NULL) {
@@ -1468,17 +1478,28 @@ process_and_output_buffer(void *drcontext, bool skip_size_cap, bool at_thread_ex
         window = tracing_window.load(std::memory_order_acquire);
         set_local_window(drcontext, window);
     }
+    if (triggered_new_window) {
+        // We delay calling ended_tracing_func() from reached_traced_instrs_threshold()
+        // so it's *after* we updated num_refs in output_buffer() and *after* we
+        // call set_local_window() which finalizes output files.
+        // We have synchronization at the started_tracing_func() call to avoid
+        // starting the next window until we've finished this call.
+        if (ended_tracing_func != nullptr) {
+            ended_tracing_func(tracing_func_arg);
+            ended_tracing_func_window.fetch_add(1, std::memory_order_release);
+        }
+    }
     BUF_PTR(data->seg_base) += append_unit_header(drcontext, BUF_PTR(data->seg_base),
                                                   dr_get_thread_id(drcontext), window);
-    num_refs_racy += current_num_refs;
-    if (mode == BBDUP_MODE_L0_FILTER) {
-        num_filter_refs_racy += current_num_refs;
-    }
     // When -L0_filter_until_instrs is used with -exit_after_tracing, the
     // exit_after_tracing limit applies to the full trace and not the filtered trace so we
     // can skip this check in filter mode.
+    // Load num_filter_refs before num_refs, for consistency with fetch_add which is
+    // always done on num_refs first.
+    uint64_t filter_refs = num_filter_refs.load(std::memory_order_acquire);
+    uint64_t refs = num_refs.load(std::memory_order_acquire);
     if (mode != BBDUP_MODE_L0_FILTER && op_exit_after_tracing.get_value() > 0 &&
-        (num_refs_racy - num_filter_refs_racy) > op_exit_after_tracing.get_value()) {
+        refs - filter_refs > op_exit_after_tracing.get_value()) {
         dr_mutex_lock(mutex);
         if (!exited_process) {
             exited_process = true;
@@ -1487,7 +1508,7 @@ process_and_output_buffer(void *drcontext, bool skip_size_cap, bool at_thread_ex
             // the process but that requires a client-triggered detach so for now
             // we settle for exiting.
             NOTIFY(0, "Exiting process after ~" UINT64_FORMAT_STRING " references.\n",
-                   num_refs_racy - num_filter_refs_racy);
+                   refs - filter_refs);
             dr_exit_process(0);
         }
         dr_mutex_unlock(mutex);

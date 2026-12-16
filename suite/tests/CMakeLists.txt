@@ -5238,6 +5238,10 @@ if (BUILD_CLIENTS)
         set(tool.drcacheoff.burst_threadL0filter_nodr ON)
         set(tool.drcacheoff.burst_threadL0filter_timeout 180) # Can take a while.
 
+        set(tool.drcacheoff.burst_windows_nodr ON)
+        set(tool.drcacheoff.burst_windows_nopost ON)
+        torunonly_drcacheoff(burst_windows tool.drcacheoff.burst_windows "" "" "")
+
         if (X86 AND NOT APPPLE AND NOT RISCV64) # This test is x86-specific.
           # Test that raw2trace doesn't do more IO than it should.
           get_target_path_for_execution(raw2trace_io_path tool.drcacheoff.raw2trace_io
@@ -7448,6 +7452,7 @@ if (UNIX AND X86 AND CPU_AMD AND NOT DR_HOST_X64)
     code_api|tool.drcacheoff.burst_syscall_inject
     code_api|tool.drcacheoff.burst_threadfilter
     code_api|tool.drcacheoff.burst_threads_counts
+    code_api|tool.drcacheoff.burst_windows
     code_api|tool.drcacheoff.func_view_noret
     code_api|tool.drcacheoff.gencode
     code_api|tool.drcacheoff.gencode_filtered

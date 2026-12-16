@@ -176,6 +176,8 @@ is_first_nonlabel(void *drcontext, instr_t *instr);
 
 extern std::atomic<ptr_int_t> tracing_mode;
 extern std::atomic<ptr_int_t> tracing_window;
+// Holds the most recent window for which we called ended_tracing_func.
+extern std::atomic<ptr_int_t> ended_tracing_func_window;
 extern bool attached_midway;
 extern std::atomic<uint64> attached_timestamp;
 
@@ -261,9 +263,8 @@ extern drmemtrace_started_tracing_func_t started_tracing_func;
 extern drmemtrace_ended_tracing_func_t ended_tracing_func;
 extern void *tracing_func_arg;
 
-extern uint64 num_refs_racy; /* racy global memory reference count */
-extern uint64
-    num_filter_refs_racy; /* racy global memory reference count in warmup mode */
+extern std::atomic<uint64> num_refs;        /* Global trace records written. */
+extern std::atomic<uint64> num_filter_refs; /* Global records written in warmup mode. */
 extern char logsubdir[MAXIMUM_PATH];
 extern char winsubdir[MAXIMUM_PATH];
 extern char subdir_prefix[MAXIMUM_PATH]; /* Holds op_subdir_prefix. */
@@ -291,8 +292,12 @@ extern uint64 num_false_sentinels;
 static inline bool
 is_num_refs_beyond_global_max(void)
 {
+    // Load num_filter_refs before num_refs, for consistency with fetch_add which is
+    // always done on num_refs first.
+    uint64_t filter_refs = num_filter_refs.load(std::memory_order_acquire);
+    uint64_t refs = num_refs.load(std::memory_order_acquire);
     return op_max_global_trace_refs.get_value() > 0 &&
-        (num_refs_racy - num_filter_refs_racy) > op_max_global_trace_refs.get_value();
+        refs - filter_refs > op_max_global_trace_refs.get_value();
 }
 
 static inline bool
