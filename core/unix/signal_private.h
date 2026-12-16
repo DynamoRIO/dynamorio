@@ -60,6 +60,10 @@
 
 #include "os_private.h"
 
+#ifndef SS_AUTODISARM
+#    define SS_AUTODISARM (1U << 31)
+#endif
+
 /***************************************************************************
  * MISC DEFINITIONS
  */
@@ -335,7 +339,9 @@ typedef struct rt_sigframe {
  * in rt form.
  */
 typedef struct _sigpending_t {
+#ifndef RISCV64
     sigframe_rt_t rt_frame;
+#endif
     /* i#182/PR 449996: we provide the faulting access address for SIGSEGV, etc. */
     byte *access_address;
     /* use the sigcontext, not the mcontext (used to restart syscalls for i#1145) */
@@ -352,11 +358,33 @@ typedef struct _sigpending_t {
     /* The xstate struct grows and we have to allow for variable sizing,
      * which we handle here by placing it last.
      */
+#elif defined(RISCV64)
+    /* The pending signal allocator reserves trailing space for the extensions. */
+    sigframe_rt_t rt_frame;
 #endif /* LINUX && X86 */
 } sigpending_t;
 
 size_t
 signal_frame_extra_size(bool include_alignment);
+
+#ifdef RISCV64
+#    define RISCV64_SIGNAL_MAX_EXTRA_SIZE                                              \
+        (sizeof(struct __sc_riscv_v_state) + MCXT_NUM_SIMD_SLOTS * sizeof(dr_simd_t) + \
+         sizeof(struct __riscv_ctx_hdr))
+
+void
+riscv64_observe_signal_frame(sigframe_rt_t *frame);
+size_t
+riscv64_fixed_context_size(void);
+bool
+riscv64_signal_context_extension(sigcontext_t *sc, size_t *extra_size,
+                                 struct __sc_riscv_v_state **vector_out);
+bool
+riscv64_signal_frame_extension(sigframe_rt_t *frame, size_t *extra_size,
+                               struct __sc_riscv_v_state **vector_out);
+bool
+riscv64_copy_signal_context(sigcontext_t *dst, sigcontext_t *src);
+#endif
 
 /***************************************************************************
  * PER-THREAD DATA

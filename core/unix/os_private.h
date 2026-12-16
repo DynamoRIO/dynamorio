@@ -393,6 +393,12 @@ void
 mcontext_to_sigcontext(sig_full_cxt_t *sc_full, priv_mcontext_t *mc,
                        dr_mcontext_flags_t flags);
 
+#ifdef RISCV64
+bool
+riscv64_sigreturn_mcontext(sig_full_cxt_t *osc, dr_mcontext_t *dmc, priv_mcontext_t *mc,
+                           bool to_frame);
+#endif
+
 bool
 set_default_signal_action(int sig);
 

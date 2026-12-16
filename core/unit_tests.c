@@ -48,6 +48,10 @@ void
 unit_test_os(void);
 void
 unit_test_memquery(void);
+#    if defined(LINUX) && defined(RISCV64)
+void
+unit_test_riscv64_signal_frame(void);
+#    endif
 #endif
 void
 unit_test_options(void);
@@ -91,6 +95,9 @@ main(int argc, char **argv, char **envp)
     unit_test_string();
     unit_test_os();
     unit_test_memquery();
+#    if defined(LINUX) && defined(RISCV64)
+    unit_test_riscv64_signal_frame();
+#    endif
 #endif
     unit_test_utils();
     unit_test_opnd_shared();

@@ -500,6 +500,8 @@ union __riscv_fp_state {
 };
 
 #    define RISCV_V_MAGIC 0x53465457
+#    define RISCV_END_MAGIC 0
+#    define RISCV_END_HDR_SIZE 0
 
 struct __riscv_ctx_hdr {
     __u32 magic;
@@ -518,7 +520,7 @@ struct __riscv_v_ext_state {
     unsigned long vtype;
     unsigned long vcsr;
     unsigned long vlenb;
-    unsigned char vdata[1024];
+    void *datap;
 };
 
 struct __sc_riscv_v_state {

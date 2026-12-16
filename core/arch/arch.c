@@ -3451,6 +3451,73 @@ copy_mcontext(priv_mcontext_t *src, priv_mcontext_t *dst)
     *dst = *src;
 }
 
+#ifdef RISCV64
+/* A shorter public context can hold any group whose last field fits. */
+bool
+riscv64_client_mcontext_valid(const dr_mcontext_t *dmc)
+{
+    if (dmc->size < offsetof(dr_mcontext_t, flags) + sizeof(dmc->flags) ||
+        dmc->size > sizeof(*dmc))
+        return false;
+    dr_mcontext_flags_t flags = dmc->flags;
+    if (flags == 0 || TESTANY(~DR_MC_ALL, flags))
+        return false;
+    if (TESTANY(DR_MC_MULTIMEDIA, flags) && dmc->size != sizeof(*dmc))
+        return false;
+    if (TESTANY(DR_MC_CONTROL, flags) &&
+        dmc->size < offsetof(dr_mcontext_t, fcsr) + sizeof(dmc->fcsr))
+        return false;
+    return !TESTANY(DR_MC_INTEGER, flags) || dmc->size >= offsetof(dr_mcontext_t, pc);
+}
+
+/* Both layouts use mcxtx_api.h for the register fields. The caller has checked
+ * that the public buffer has room for all selected groups.
+ */
+static void
+riscv64_copy_mcontext(priv_mcontext_t *dst, const priv_mcontext_t *src,
+                      dr_mcontext_flags_t flags)
+{
+    if (flags == DR_MC_ALL) {
+        *dst = *src;
+        return;
+    }
+    if (TESTANY(DR_MC_INTEGER, flags)) {
+        /* x2 (sp) belongs to the control group. */
+        memcpy(&dst->x0, &src->x0, offsetof(priv_mcontext_t, x2));
+        memcpy(&dst->x3, &src->x3,
+               offsetof(priv_mcontext_t, pc) - offsetof(priv_mcontext_t, x3));
+    }
+    if (TESTANY(DR_MC_CONTROL, flags)) {
+        dst->sp = src->sp;
+        dst->pc = src->pc;
+        dst->fcsr = src->fcsr;
+    }
+    if (TESTANY(DR_MC_MULTIMEDIA, flags)) {
+        memcpy(&dst->f0, &src->f0,
+               offsetof(priv_mcontext_t, fcsr) - offsetof(priv_mcontext_t, f0));
+        memcpy(&dst->vstart, &src->vstart,
+               sizeof(*dst) - offsetof(priv_mcontext_t, vstart));
+    }
+}
+
+bool
+dr_mcontext_to_priv_mcontext(priv_mcontext_t *dst, dr_mcontext_t *src)
+{
+    if (!riscv64_client_mcontext_valid(src))
+        return false;
+    riscv64_copy_mcontext(dst, dr_mcontext_as_priv_mcontext(src), src->flags);
+    return true;
+}
+
+bool
+priv_mcontext_to_dr_mcontext(dr_mcontext_t *dst, priv_mcontext_t *src)
+{
+    if (!riscv64_client_mcontext_valid(dst))
+        return false;
+    riscv64_copy_mcontext(dr_mcontext_as_priv_mcontext(dst), src, dst->flags);
+    return true;
+}
+#else
 bool
 dr_mcontext_to_priv_mcontext(priv_mcontext_t *dst, dr_mcontext_t *src)
 {
@@ -3476,14 +3543,9 @@ dr_mcontext_to_priv_mcontext(priv_mcontext_t *dst, dr_mcontext_t *src)
         if (TESTANY(DR_MC_CONTROL, src->flags)) {
             /* XXX i#2710: mc->lr should be under DR_MC_CONTROL */
             dst->xsp = src->xsp;
-#if defined(RISCV64)
-            if (src->size > offsetof(dr_mcontext_t, fcsr))
-                dst->fcsr = src->fcsr;
-#else
             /* XXX i#5595: AArch64 should handle fpcr and fpsr here. */
             if (src->size > offsetof(dr_mcontext_t, xflags))
                 dst->xflags = src->xflags;
-#endif
             else
                 return false;
             if (src->size > offsetof(dr_mcontext_t, pc))
@@ -3492,7 +3554,7 @@ dr_mcontext_to_priv_mcontext(priv_mcontext_t *dst, dr_mcontext_t *src)
                 return false;
         }
         if (TESTANY(DR_MC_MULTIMEDIA, src->flags)) {
-#ifdef X86
+#    ifdef X86
             if (src->size > offsetof(dr_mcontext_t, simd)) {
                 if (MCXT_NUM_SIMD_SLOTS > MCXT_NUM_SIMD_SSE_AVX_SLOTS &&
                     src->size > offsetof(dr_mcontext_t, simd) +
@@ -3541,10 +3603,10 @@ dr_mcontext_to_priv_mcontext(priv_mcontext_t *dst, dr_mcontext_t *src)
                     return false;
                 memcpy(&dst->opmask, &src->opmask, sizeof(dst->opmask));
             }
-#else
+#    else
             /* TODO i#1551: NYI on ARM */
             ASSERT_NOT_IMPLEMENTED(false);
-#endif
+#    endif
         }
     }
     return true;
@@ -3558,7 +3620,7 @@ priv_mcontext_to_dr_mcontext(dr_mcontext_t *dst, priv_mcontext_t *src)
      */
     if (dst->size > sizeof(dr_mcontext_t))
         return false;
-#if defined(AARCH64)
+#    if defined(AARCH64)
     /* We could support binary compatibility for clients built before the
      * addition of AArch64's SVE support, by evaluating the machine context's
      * user set-size field. But currently do not, preferring to detect
@@ -3569,7 +3631,7 @@ priv_mcontext_to_dr_mcontext(dr_mcontext_t *dst, priv_mcontext_t *src)
             false, "A pre-SVE client is running on an Arm AArch64 SVE DynamoRIO build!");
         return false;
     }
-#endif
+#    endif
     if (TESTALL(DR_MC_ALL, dst->flags) && dst->size == sizeof(dr_mcontext_t)) {
         *(priv_mcontext_t *)(&MCXT_FIRST_REG_FIELD(dst)) = *src;
     } else {
@@ -3588,14 +3650,9 @@ priv_mcontext_to_dr_mcontext(dr_mcontext_t *dst, priv_mcontext_t *src)
         }
         if (TESTANY(DR_MC_CONTROL, dst->flags)) {
             dst->xsp = src->xsp;
-#if defined(RISCV64)
-            if (dst->size > offsetof(dr_mcontext_t, fcsr))
-                dst->fcsr = src->fcsr;
-#else
             /* XXX i#5595: AArch64 should handle fpcr and fpsr here. */
             if (dst->size > offsetof(dr_mcontext_t, xflags))
                 dst->xflags = src->xflags;
-#endif
             else
                 return false;
             if (dst->size > offsetof(dr_mcontext_t, pc))
@@ -3604,7 +3661,7 @@ priv_mcontext_to_dr_mcontext(dr_mcontext_t *dst, priv_mcontext_t *src)
                 return false;
         }
         if (TESTANY(DR_MC_MULTIMEDIA, dst->flags)) {
-#ifdef X86
+#    ifdef X86
             if (dst->size > offsetof(dr_mcontext_t, simd)) {
                 if (MCXT_NUM_SIMD_SLOTS > MCXT_NUM_SIMD_SSE_AVX_SLOTS &&
                     dst->size > offsetof(dr_mcontext_t, simd) +
@@ -3653,14 +3710,15 @@ priv_mcontext_to_dr_mcontext(dr_mcontext_t *dst, priv_mcontext_t *src)
                     return false;
                 memcpy(&dst->opmask, &src->opmask, sizeof(dst->opmask));
             }
-#elif defined(AARCHXX)
+#    elif defined(AARCHXX)
             /* TODO i#1551: NYI on ARM */
             ASSERT_NOT_IMPLEMENTED(false);
-#endif
+#    endif
         }
     }
     return true;
 }
+#endif /* RISCV64 */
 
 priv_mcontext_t *
 dr_mcontext_as_priv_mcontext(dr_mcontext_t *mc)

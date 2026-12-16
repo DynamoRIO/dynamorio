@@ -4136,6 +4136,12 @@ thread_set_mcontext(thread_record_t *tr, priv_mcontext_t *mc)
 bool
 os_context_to_mcontext(dr_mcontext_t *dmc, priv_mcontext_t *mc, os_cxt_ptr_t osc)
 {
+#ifdef RISCV64
+    if (dmc != NULL && !riscv64_client_mcontext_valid(dmc))
+        return false;
+    if (osc.app_sigreturn)
+        return riscv64_sigreturn_mcontext(&osc, dmc, mc, false /* to frame */);
+#endif
     if (dmc != NULL)
         sigcontext_to_mcontext(dr_mcontext_as_priv_mcontext(dmc), &osc, dmc->flags);
     else if (mc != NULL)
@@ -4149,6 +4155,12 @@ os_context_to_mcontext(dr_mcontext_t *dmc, priv_mcontext_t *mc, os_cxt_ptr_t osc
 bool
 mcontext_to_os_context(os_cxt_ptr_t osc, dr_mcontext_t *dmc, priv_mcontext_t *mc)
 {
+#ifdef RISCV64
+    if (dmc != NULL && !riscv64_client_mcontext_valid(dmc))
+        return false;
+    if (osc.app_sigreturn)
+        return riscv64_sigreturn_mcontext(&osc, dmc, mc, true /* to frame */);
+#endif
     if (dmc != NULL)
         mcontext_to_sigcontext(&osc, dr_mcontext_as_priv_mcontext(dmc), dmc->flags);
     else if (mc != NULL)
