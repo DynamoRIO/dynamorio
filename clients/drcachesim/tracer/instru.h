@@ -583,6 +583,7 @@ private:
         uint instr_count = 0;
         app_pc start_pc = 0;
         uint64_t encoding_length_start = 0;
+        bool record_encoding = false;
     };
 
     bool
@@ -619,8 +620,7 @@ private:
     flush_instr_encodings();
 
     bool
-    does_pc_require_encoding(void *drcontext, app_pc pc, uint *modidx_out,
-                             app_pc *modbase_out);
+    does_pc_require_encoding(void *drcontext, app_pc pc);
 
     // Custom module fields are global (since drmodtrack's support is global, we don't
     // try to pass void* user data params through).
@@ -635,6 +635,11 @@ private:
     free_custom_module_data(void *data);
     // Unfortunately this cached vdso base must be global as well.
     static std::atomic<uintptr_t> vdso_modbase_;
+#ifdef UNIX
+    // Segment bases that were writable at module load time. Global because the module
+    // load callback is global.
+    static drvector_t writable_segments_;
+#endif
 
     // These identify the 4 fields we store in the label data area array.
     static constexpr int LABEL_DATA_ELIDED_INDEX = 0;       // Index among all operands.
