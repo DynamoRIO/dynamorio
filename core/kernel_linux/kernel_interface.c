@@ -555,8 +555,12 @@ kernel_allocate_heap(size_t size)
 int
 kernel_get_cpu_id(void)
 {
-    KERNEL_ASSERT(!preemptible());
-    return smp_processor_id();
+    /* Short-circuit on irqs_disabled() before !preemptible() and use the raw
+     * accessor so CONFIG_DEBUG_PREEMPT / preempt_count() does not dereference
+     * current (e.g. sp_el0 on arm64) when called with IRQs already masked.
+     */
+    KERNEL_ASSERT(irqs_disabled() || !preemptible());
+    return raw_smp_processor_id();
 }
 
 int
@@ -624,8 +628,8 @@ kernel_get_cpu_local_state_layout(size_t *size, size_t *alignment)
 void *
 kernel_get_cpu_local_state(void)
 {
-    KERNEL_ASSERT(!preemptible());
-    return this_cpu_ptr(&dr_cpu_local_storage)->data;
+    KERNEL_ASSERT(irqs_disabled() || !preemptible());
+    return raw_cpu_ptr(&dr_cpu_local_storage)->data;
 }
 
 #ifdef CONFIG_X86
