@@ -1,5 +1,5 @@
 # **********************************************************
-# Copyright (c) 2020-2025 Google, Inc.  All rights reserved.
+# Copyright (c) 2020-2026 Google, Inc.  All rights reserved.
 # **********************************************************
 
 # Redistribution and use in source and binary forms, with or without
@@ -70,11 +70,38 @@ jobs:
 
     - run: git fetch --no-tags --depth=1 origin master
 
+    - name: Get Runner Image Version
+      id: image-ver
+      run: echo "version=${ImageVersion:-}" >> "$GITHUB_OUTPUT"
+
+    # i#8360: Homebrew 7 dropped Intel macOS bottles
+    # (https://brew.sh/2026/09/13/homebrew-7.0.0/), causing `brew install` to
+    # build from source (~30-40 min). Cache the installed Cellar directories
+    # for packages not already provided by macOS or preinstalled on the runner.
+    - name: Cache Homebrew packages
+      id: brew-cache
+      if: steps.image-ver.outputs.version != ''
+      uses: actions/cache@v4
+      with:
+        path: |
+          /usr/local/Cellar/nasm
+          /usr/local/Cellar/snappy
+          /usr/local/Cellar/lz4
+        key: brew-${{ runner.os }}-${{ runner.arch }}-${{ steps.image-ver.outputs.version }}-nasm-snappy-lz4-v1
+
     - name: Create Build Environment
       # XXX: We should install doxygen too but it's a different version and
       # hits issues about incompatible options in the Doxyfile.
+      env:
+        HOMEBREW_NO_AUTO_UPDATE: 1
+        HOMEBREW_NO_INSTALL_UPGRADE: 1
+        HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
       run: |
-        brew install nasm zlib snappy lz4 zstd
+        if [[ "${{ steps.brew-cache.outputs.cache-hit }}" == "true" ]]; then
+          brew link --force --overwrite nasm snappy lz4
+        else
+          brew install nasm snappy lz4
+        fi
 
     - name: Check if format checks are disabled
       id: are_format_checks_disabled
