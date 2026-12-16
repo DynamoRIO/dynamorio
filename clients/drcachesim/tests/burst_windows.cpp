@@ -67,10 +67,9 @@ namespace drmemtrace {
 #define THREAD_FILENO_BASE ((ptr_int_t)100)
 
 static constexpr int TARGET_WINDOWS = 5;
+static constexpr int MAX_WINDOWS = TARGET_WINDOWS * 10;
 
 static void *counter_started;
-static void *attached;
-static void *post_attach;
 
 static std::atomic<ptr_int_t> next_thread_fd(THREAD_FILENO_BASE);
 
@@ -103,7 +102,7 @@ static int
 do_some_work()
 {
     volatile int sum = 0;
-    // Keep each call well below -retrace_every_instrs (2K) so main promptly
+    // Keep each call well below -retrace_every_instrs (4K) so main promptly
     // yields to the counter thread after a window ends.
     for (int i = 0; i < 100; ++i) {
         sum += i;
@@ -281,9 +280,10 @@ void *
 #endif
 counter_thread_func(void *arg)
 {
+    // Warm up sleep_for before DR attaches to avoid lazy PLT resolution in the
+    // first tracing window.
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
     signal_cond_var(counter_started);
-    wait_cond_var(attached);
-    signal_cond_var(post_attach);
     volatile int work = 0;
     while (!finished.load(std::memory_order_acquire)) {
         if (counter_should_run.load(std::memory_order_acquire)) {
@@ -315,8 +315,6 @@ test_main(int argc, const char *argv[])
     assert(detaching.is_lock_free());
 
     counter_started = create_cond_var();
-    attached = create_cond_var();
-    post_attach = create_cond_var();
 
 #ifdef UNIX
     pthread_t thread;
@@ -327,10 +325,12 @@ test_main(int argc, const char *argv[])
     assert(thread != 0);
 #endif
     wait_cond_var(counter_started);
+    // Warm up sleep_for on the main thread too before attaching DR.
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
 
     if (!my_setenv("DYNAMORIO_OPTIONS",
                    "-stderr_mask 0xc -client_lib ';;-offline -main_buf_records 4K "
-                   "-trace_for_instrs 5K -retrace_every_instrs 2K "
+                   "-trace_for_instrs 10K -retrace_every_instrs 4K "
                    "-no_align_endpoints'"))
         std::cerr << "failed to set env var!\n";
 
@@ -353,10 +353,10 @@ test_main(int argc, const char *argv[])
 
     dr_app_start();
     assert(dr_app_running_under_dynamorio());
-    signal_cond_var(attached);
-    wait_cond_var(post_attach);
 
-    while (windows_ended.load(std::memory_order_acquire) < TARGET_WINDOWS) {
+    while ((windows_ended.load(std::memory_order_acquire) < TARGET_WINDOWS ||
+            race_attempts.load(std::memory_order_acquire) < TARGET_WINDOWS) &&
+           windows_ended.load(std::memory_order_acquire) < MAX_WINDOWS) {
         if (in_window.load(std::memory_order_acquire) &&
             !counter_in_count_loop.load(std::memory_order_acquire)) {
             if (do_some_work() < 0)
@@ -384,9 +384,19 @@ test_main(int argc, const char *argv[])
     WaitForSingleObject((HANDLE)thread, INFINITE);
 #endif
     destroy_cond_var(counter_started);
-    destroy_cond_var(attached);
-    destroy_cond_var(post_attach);
 
+    if (in_window.load(std::memory_order_acquire) ||
+        windows_ended.load(std::memory_order_acquire) < TARGET_WINDOWS ||
+        windows_started.load(std::memory_order_acquire) !=
+            windows_ended.load(std::memory_order_acquire) ||
+        race_attempts.load(std::memory_order_acquire) < TARGET_WINDOWS) {
+        std::cerr << "FAIL: in_window=" << in_window.load(std::memory_order_acquire)
+                  << " windows_started="
+                  << windows_started.load(std::memory_order_acquire)
+                  << " windows_ended=" << windows_ended.load(std::memory_order_acquire)
+                  << " race_attempts=" << race_attempts.load(std::memory_order_acquire)
+                  << "\n";
+    }
     assert(!in_window.load(std::memory_order_acquire));
     assert(windows_ended.load(std::memory_order_acquire) >= TARGET_WINDOWS);
     assert(windows_started.load(std::memory_order_acquire) ==

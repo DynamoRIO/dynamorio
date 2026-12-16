@@ -171,11 +171,12 @@ reached_traced_instrs_threshold(void *drcontext)
     // again, we still use a counting mode for simplicity of not adding
     // yet another mode.)
 
-    // Disable tracing and reset the instruction counter *before* incrementing
+    // Disable tracing and reset the instruction counters *before* incrementing
     // tracing_window (and before NOTIFY's syscall) so another thread observing
     // the new tracing_window cannot update its local window and still see
     // BBDUP_MODE_TRACE or a stale cur_window_instr_count for the not-yet-started
     // next window.
+    reset_instr_count();
     tracing_mode.store(BBDUP_MODE_COUNT, std::memory_order_release);
     cur_window_instr_count.store(0, std::memory_order_release);
 
