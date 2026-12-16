@@ -147,7 +147,7 @@ instr_is_seg_ref_load(dcontext_t *dcontext, instr_t *inst)
 {
 #    ifdef X86
     /* This won't fault but we don't want "unsupported mangle instr" message. */
-    if (!instr_is_our_mangling(inst))
+    if (!instr_is_our_mangling(inst) || !INTERNAL_OPTION(mangle_app_seg))
         return false;
     /* Look for the load of either segment base */
     if (instr_is_tls_restore(inst, REG_NULL /*don't care*/,
@@ -241,7 +241,7 @@ instr_is_rseq_mangling(dcontext_t *dcontext, instr_t *inst)
 static bool
 instr_is_segment_mangling(dcontext_t *dcontext, instr_t *instr)
 {
-    if (!instr_is_our_mangling(instr))
+    if (!instr_is_our_mangling(instr) || !INTERNAL_OPTION(mangle_app_seg))
         return false;
     /* Look for mangle_mov_seg() patterns. */
     int opc = instr_get_opcode(instr);
@@ -805,7 +805,7 @@ translate_restore_clean_call(dcontext_t *tdcontext, translate_walk_t *walk)
 app_pc
 translate_restore_special_cases(dcontext_t *dcontext, app_pc pc)
 {
-#ifdef LINUX
+#if defined(LINUX) && !defined(LINUX_KERNEL)
     app_pc handler;
     if (rseq_get_region_info(pc, NULL, NULL, &handler, NULL, NULL)) {
         LOG(THREAD_GET, LOG_INTERP, 2,
@@ -823,7 +823,7 @@ translate_restore_special_cases(dcontext_t *dcontext, app_pc pc)
 app_pc
 translate_last_direct_translation(dcontext_t *dcontext, app_pc pc)
 {
-#ifdef LINUX
+#if defined(LINUX) && !defined(LINUX_KERNEL)
     app_pc handler;
     if (dcontext->client_data->last_special_xl8 != NULL &&
         rseq_get_region_info(dcontext->client_data->last_special_xl8, NULL, NULL,
@@ -837,7 +837,7 @@ translate_last_direct_translation(dcontext_t *dcontext, app_pc pc)
 void
 translate_clear_last_direct_translation(dcontext_t *dcontext)
 {
-#ifdef LINUX
+#if defined(LINUX) && !defined(LINUX_KERNEL)
     dcontext->client_data->last_special_xl8 = NULL;
 #endif
 }
@@ -965,6 +965,7 @@ recreate_app_state_from_info(dcontext_t *tdcontext, const translation_info_t *in
             if (!(res == RECREATE_SUCCESS_STATE /* clean call */ ||
                   tdcontext != get_thread_private_dcontext() ||
                   INTERNAL_OPTION(stress_recreate_pc) ||
+                  tdcontext->client_data->is_translating ||
                   /* we can currently fail for flushed code (PR 208037/i#399)
                    * (and hotpatch, native_exec, and sysenter: but too rare to check) */
                   TESTANY(FRAG_SELFMOD_SANDBOXED, flags) ||

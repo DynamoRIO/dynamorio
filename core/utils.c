@@ -2332,6 +2332,10 @@ report_app_problem(dcontext_t *dcontext, uint appfault_flag, app_pc pc, app_pc r
 bool
 is_readable_without_exception_try(byte *pc, size_t size)
 {
+#ifdef LINUX_KERNEL
+    /* TRY_EXCEPT is not ported to kernel mode; use safe_read-based probing. */
+    return is_readable_without_exception(pc, size);
+#else
     dcontext_t *dcontext = get_thread_private_dcontext();
 
     /* note we need a dcontext for a TRY block */
@@ -2374,17 +2378,21 @@ is_readable_without_exception_try(byte *pc, size_t size)
         });
 
     return true;
+#endif
 }
 
 bool
 is_string_readable_without_exception(char *str, size_t *str_length /* OPTIONAL OUT */)
 {
     size_t length = 0;
+#ifndef LINUX_KERNEL
     dcontext_t *dcontext = get_thread_private_dcontext();
+#endif
 
     if (str == NULL)
         return false;
 
+#ifndef LINUX_KERNEL
     if (dcontext != NULL) {
         TRY_EXCEPT(
             dcontext, /* try */
@@ -2396,7 +2404,9 @@ is_string_readable_without_exception(char *str, size_t *str_length /* OPTIONAL O
             },
             /* except */ { return false; });
         return true;
-    } else {
+    } else
+#endif
+    {
         /* ok have to do this the hard way... */
         char *cur_page = (char *)ALIGN_BACKWARD(str, PAGE_SIZE);
         char *cur_str = str;
