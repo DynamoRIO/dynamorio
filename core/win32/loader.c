@@ -374,14 +374,17 @@ os_loader_exit(void)
 void
 os_loader_thread_init_prologue(dcontext_t *dcontext)
 {
-    /* XXX i#4030: We do not support libraries loaded after init time.  We'd have
-     * to go through and re-allocate all the thread arrays.
-     * We detect this and abort in privload_os_finalize().
+    /* XXX i#4030: We cannot resize the per-thread arrays for libraries loaded
+     * after init time.  Allocate the maximum size up front so late-loaded
+     * libraries have room for their static TLS slots.  This must be done even
+     * when no initially-loaded library uses static TLS: the generated code's
+     * decision whether to swap TEB.ThreadLocalStoragePointer is fixed at init
+     * time, so a library loaded later cannot enable the swap retroactively.
      */
-    if (tls_next_idx > 0) {
+    if (should_swap_teb_static_tls()) {
         if (tls_array_count == 0)
-            tls_array_count = tls_next_idx;
-        ASSERT(tls_array_count == tls_next_idx);
+            tls_array_count = TLS_ARRAY_MAX_SIZE;
+        ASSERT(tls_array_count == TLS_ARRAY_MAX_SIZE);
         dcontext->priv_static_tls = HEAP_ARRAY_ALLOC(
             GLOBAL_DCONTEXT, byte *, tls_array_count, ACCT_OTHER, PROTECTED);
         memset(dcontext->priv_static_tls, 0, tls_array_count * sizeof(byte *));
@@ -528,11 +531,13 @@ should_swap_teb_nonstack_fields(void)
 bool
 should_swap_teb_static_tls(void)
 {
-    /* XXX: Since today we do not support late-loaded priv libs w/ static TLS, we can
-     * make the decision on whether to swap the TEB.ThreadLocalStoragePointer at
-     * init time and avoid a dynamic check in our gencode in preinsert_swap_peb().
+    /* The generated code's decision whether to swap TEB.ThreadLocalStoragePointer
+     * is fixed at init time.  Since a private library loaded later can introduce
+     * static TLS even when no initially-loaded library uses it, enable the swap
+     * whenever TEB isolation itself is enabled.  The per-thread private arrays
+     * are allocated at their fixed maximum size, so unused slots remain zeroed.
      */
-    return tls_next_idx > 0 && should_swap_teb_nonstack_fields();
+    return should_swap_teb_nonstack_fields();
 }
 
 static void *
@@ -2474,18 +2479,13 @@ privload_os_finalize(privmod_t *mod)
     ASSERT_OWN_RECURSIVE_LOCK(true, &privload_lock);
     SELF_UNPROTECT_DATASEC(DATASEC_RARELY_PROT);
     opd->tls_idx = tls_next_idx++;
-    if (opd->tls_idx >= TLS_ARRAY_MAX_SIZE ||
-        (tls_array_count > 0 && opd->tls_idx >= tls_array_count)) {
-        /* XXX: It is not easy to resize for all threads.  We do not support for now.
-         * If we do add support, we'll have to turn should_swap_teb_static_tls() into
-         * a dynamic check in our generated code.
+    if (opd->tls_idx >= TLS_ARRAY_MAX_SIZE) {
+        /* XXX: It is not easy to resize for all threads.  We support late-loaded
+         * libraries only up to the fixed per-thread array capacity.
          */
-        REPORT_FATAL_ERROR_AND_EXIT(
-            PRIVATE_LIBRARY_TLS_LIMIT_CROSSED, 3, get_application_name(),
-            get_application_pid(),
-            (opd->tls_idx >= tls_array_count)
-                ? "Late-loaded libraries with static TLS not supported"
-                : "Too many libaries with static TLS");
+        REPORT_FATAL_ERROR_AND_EXIT(PRIVATE_LIBRARY_TLS_LIMIT_CROSSED, 3,
+                                    get_application_name(), get_application_pid(),
+                                    "Too many libaries with static TLS");
     }
     SELF_PROTECT_DATASEC(DATASEC_RARELY_PROT);
     LOG(GLOBAL, LOG_LOADER, 2, "TLS index for %s is %d\n", mod->name, opd->tls_idx);
