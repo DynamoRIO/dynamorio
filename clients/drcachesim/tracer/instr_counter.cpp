@@ -221,7 +221,12 @@ hit_instr_count_threshold(app_pc next_pc)
         }
         // We do not want to invoke the start-window callback until the prior
         // end-window callback has been called.
-        if (started_tracing_func != nullptr &&
+        // Synchronizing here is superior to holding the mutex at the end-window
+        // point until we've finished writing out all the data, as holding the
+        // mutex too long causes contention because it's used for all our
+        // triggers and threads need to be able to quickly acquire it and check
+        // whether they were the first to trigger.
+        if (started_tracing_func != nullptr && ended_tracing_func != nullptr &&
             ended_tracing_func_window.load(std::memory_order_acquire) + 1 <
                 tracing_window.load(std::memory_order_acquire)) {
             dr_mutex_unlock(mutex);

@@ -1213,7 +1213,6 @@ process_and_output_buffer(void *drcontext, bool skip_size_cap, bool at_thread_ex
     byte *redzone;
     bool do_write = true;
     bool triggered_new_window = false;
-    uint current_num_refs = 0;
 
     if (op_offline.get_value() && data->file == INVALID_FILE) {
         // We've delayed opening a new window file to avoid an empty final file.
@@ -1435,8 +1434,7 @@ process_and_output_buffer(void *drcontext, bool skip_size_cap, bool at_thread_ex
         if (op_use_physical.get_value()) {
             skip = process_buffer_for_physaddr(drcontext, data, header_size, buf_ptr);
         }
-        current_num_refs +=
-            output_buffer(drcontext, data, data->buf_base + skip, buf_ptr, header_size);
+        output_buffer(drcontext, data, data->buf_base + skip, buf_ptr, header_size);
     }
 
     if (file_ops_func.handoff_buf == NULL) {
@@ -1489,10 +1487,12 @@ process_and_output_buffer(void *drcontext, bool skip_size_cap, bool at_thread_ex
     // When -L0_filter_until_instrs is used with -exit_after_tracing, the
     // exit_after_tracing limit applies to the full trace and not the filtered trace so we
     // can skip this check in filter mode.
+    // Load num_filter_refs before num_refs, for consistency with fetch_add which is
+    // always done on num_refs first.
+    uint64_t filter_refs = num_filter_refs.load(std::memory_order_acquire);
+    uint64_t refs = num_refs.load(std::memory_order_acquire);
     if (mode != BBDUP_MODE_L0_FILTER && op_exit_after_tracing.get_value() > 0 &&
-        (num_refs.load(std::memory_order_acquire) -
-         num_filter_refs.load(std::memory_order_acquire)) >
-            op_exit_after_tracing.get_value()) {
+        refs - filter_refs > op_exit_after_tracing.get_value()) {
         dr_mutex_lock(mutex);
         if (!exited_process) {
             exited_process = true;
@@ -1501,8 +1501,7 @@ process_and_output_buffer(void *drcontext, bool skip_size_cap, bool at_thread_ex
             // the process but that requires a client-triggered detach so for now
             // we settle for exiting.
             NOTIFY(0, "Exiting process after ~" UINT64_FORMAT_STRING " references.\n",
-                   num_refs.load(std::memory_order_acquire) -
-                       num_filter_refs.load(std::memory_order_acquire));
+                   refs - filter_refs);
             dr_exit_process(0);
         }
         dr_mutex_unlock(mutex);

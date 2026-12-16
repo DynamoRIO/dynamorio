@@ -235,7 +235,9 @@ is_repstr_expansion_enabled()
 }
 
 std::atomic<ptr_int_t> tracing_window;
-std::atomic<ptr_int_t> ended_tracing_func_window;
+// This holds the window for which we've invoked the end-window
+// callback, so it needs to start out as -1.
+std::atomic<ptr_int_t> ended_tracing_func_window = -1;
 
 struct file_ops_func_t file_ops_func;
 drmemtrace_started_tracing_func_t started_tracing_func;

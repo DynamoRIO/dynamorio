@@ -292,10 +292,12 @@ extern uint64 num_false_sentinels;
 static inline bool
 is_num_refs_beyond_global_max(void)
 {
+    // Load num_filter_refs before num_refs, for consistency with fetch_add which is
+    // always done on num_refs first.
+    uint64_t filter_refs = num_filter_refs.load(std::memory_order_acquire);
+    uint64_t refs = num_refs.load(std::memory_order_acquire);
     return op_max_global_trace_refs.get_value() > 0 &&
-        (num_refs.load(std::memory_order_acquire) -
-         num_filter_refs.load(std::memory_order_acquire)) >
-        op_max_global_trace_refs.get_value();
+        refs - filter_refs > op_max_global_trace_refs.get_value();
 }
 
 static inline bool
