@@ -166,14 +166,17 @@ process_trace(const std::vector<memref_t> &memrefs, uint64_t skip_refs = 0,
     cpuid_to_trace_map_t traces;
 
     auto create_sink = [&](astf_writer_t::cpuid_t cpuid, const char *filename,
-                           bool max_compression) {
+                           astf_writer_t::compression_format_t compression) {
+        // test_sink_t does not write traces to disk and does not use compression.
+        assert(compression == astf_writer_t::compression_format_t::NONE);
         return std::make_unique<test_sink_t>(traces[cpuid]);
     };
 
     { // force astf_writer destructor to be called before we return traces.
         astf_writer_t astf_writer(cpu_scheduling, num_cores, skip_refs,
                                   sim_refs > 0 ? sim_refs : memrefs.size(),
-                                  /*verbose=*/1, /*max_compression=*/false,
+                                  /*verbose=*/1,
+                                  astf_writer_t::compression_format_t::NONE,
                                   std::move(create_sink));
 
         default_memtrace_stream_t stream;

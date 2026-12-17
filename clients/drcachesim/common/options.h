@@ -92,6 +92,7 @@
 #include <string>
 
 #include "droption.h"
+#include "dr_defines.h"
 
 namespace dynamorio {
 namespace drmemtrace {
@@ -218,7 +219,6 @@ extern dynamorio::droption::droption_t<unsigned int> op_miss_count_threshold;
 extern dynamorio::droption::droption_t<double> op_miss_frac_threshold;
 extern dynamorio::droption::droption_t<double> op_confidence_threshold;
 extern dynamorio::droption::droption_t<bool> op_enable_drstatecmp;
-extern dynamorio::droption::droption_t<bool> op_astf_max_compression;
 #ifdef BUILD_PT_TRACER
 extern dynamorio::droption::droption_t<bool> op_enable_kernel_tracing;
 extern dynamorio::droption::droption_t<bool> op_skip_kcore_dump;
@@ -270,6 +270,9 @@ extern dynamorio::droption::droption_t<bool> op_pt2ir_best_effort;
 extern dynamorio::droption::droption_t<int> op_scale_timers;
 extern dynamorio::droption::droption_t<int> op_scale_timeouts;
 extern dynamorio::droption::droption_t<double> op_max_load_imbalance;
+#ifdef AARCH64
+extern dynamorio::droption::droption_t<std::string> op_astf_compress;
+#endif
 
 inline bool
 outdir_is_none(const std::string &outdir)

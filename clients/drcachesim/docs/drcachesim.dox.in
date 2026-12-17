@@ -1044,10 +1044,10 @@ skip_refs may skip more memrefs than requested as it will skip until the next
 timestamp seen in the drmemtrace. This is so astf_writer can know what CPU the
 current thread is executing on.
 
-The astf_writer has the option -astf_max_compression. This makes astf_writer use
-slower (2-2.5x), CPU- and memory- intensive LZMA compression instead of Zlib,
-which can be useful when tight on disk space (but can consume up to 1GB/CPU of
-memory for writing a trace).
+The astf_writer has the option \c -astf_compress which allows you to select the
+compression format to use. ASTF supports two compression formats: zlib (larger
+files, less runtime overhead) and lzma (smaller files, higher runtime overhead).
+Specify <tt>-astf_compress none</tt> to create astf files with no compression.
 
 The astf_writer implementation contains several configurable workarounds for
 other issues which have been encountered in the past when converting drmemtrace

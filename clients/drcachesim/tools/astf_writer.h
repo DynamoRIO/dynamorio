@@ -69,8 +69,14 @@ public:
 
     using cpuid_t = ssize_t;
 
+    enum class compression_format_t {
+        NONE,
+        ZLIB,
+        LZMA,
+    };
+
     using create_sink_t = std::function<std::unique_ptr<sink_t>(
-        cpuid_t cpuidx, const char *filename, bool max_compression)>;
+        cpuid_t cpuidx, const char *filename, compression_format_t compression)>;
 
 private:
     static const std::string TOOL_NAME;
@@ -83,7 +89,7 @@ private:
     uint64_t filetype_;
     bool need_branch_tracking_;
 
-    bool max_compression_; // If enabled this saves file space but is slow.
+    compression_format_t compression_;
 
     // ASTF writer's state tracking.
     bool disable_tracer_; // ASTF writing disabled during at least skip_refs instructions
@@ -170,10 +176,11 @@ private:
 
 public:
     astf_writer_t(bool cpu_scheduling, unsigned int num_cores, uint64_t skip_refs,
-                  uint64_t sim_refs, unsigned int verbose, bool max_compression);
+                  uint64_t sim_refs, unsigned int verbose,
+                  compression_format_t compression);
     astf_writer_t(bool cpu_scheduling, unsigned int num_cores, uint64_t skip_refs,
-                  uint64_t sim_refs, unsigned int verbose, bool max_compression,
-                  create_sink_t create_sink);
+                  uint64_t sim_refs, unsigned int verbose,
+                  compression_format_t compression, create_sink_t create_sink);
     ~astf_writer_t(void);
 
     std::string

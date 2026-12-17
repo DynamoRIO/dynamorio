@@ -1018,9 +1018,6 @@ droption_t<bool> op_enable_drstatecmp(
     DROPTION_SCOPE_CLIENT, "enable_drstatecmp", false, "Enable the drstatecmp library.",
     "When true, this option enables the drstatecmp library that performs state "
     "comparisons to detect instrumentation-induced bugs due to state clobbering.");
-droption_t<bool> op_astf_max_compression(
-    DROPTION_SCOPE_FRONTEND, "astf_max_compression", false, "Use maximum compression",
-    "Use slower (2-2.5x), CPU- and memory- intensive LZMA compression instead of Zlib.");
 
 #ifdef BUILD_PT_TRACER
 droption_t<bool> op_enable_kernel_tracing(
@@ -1420,6 +1417,15 @@ droption_t<double> op_max_load_imbalance(
     "thread for the highest activity core is paused until the ratio drops below "
     "this value. A value below 1 disables the feature. Values under 1.5 can be "
     "difficult to achieve and may incur noticeable overhead.");
+
+#ifdef AARCH64
+// TODO i#8298: Add detail about the trade-offs between compression types.
+droption_t<std::string> op_astf_compress(
+    DROPTION_SCOPE_FRONTEND, "astf_compress", "zlib",
+    "ASTF trace compression: \"zlib\",\"lzma\",\"none\"",
+    "Specifies the compression type to use for ASTF trace files: \"zlib\", \"lzma\", or "
+    "\"none\".");
+#endif
 
 } // namespace drmemtrace
 } // namespace dynamorio

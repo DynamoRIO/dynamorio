@@ -75,10 +75,23 @@ private:
 
 public:
     libastf_sink_t(astf_writer_t::cpuid_t cpuidx, const char *filename,
-                   bool max_compression)
-        : trace(max_compression ? ASTF_PRESET_COMPRESSION_MAX
-                                : ASTF_PRESET_COMPRESSION_FAST)
+                   astf_writer_t::compression_format_t compression)
+        : trace(ASTF_PRESET_DEFAULT)
     {
+        switch (compression) {
+        case astf_writer_t::compression_format_t::NONE:
+            trace.configure(ASTF_CFG_RAW_MODE, 1); // Disable compression.
+            break;
+        case astf_writer_t::compression_format_t::ZLIB:
+            trace.configure(ASTF_CFG_RAW_MODE, 0);  // Enable compression.
+            trace.configure(ASTF_CFG_ZLIB_MODE, 1); // Use zlib for compression.
+            break;
+        case astf_writer_t::compression_format_t::LZMA:
+            trace.configure(ASTF_CFG_RAW_MODE, 0);  // Enable compression.
+            trace.configure(ASTF_CFG_ZLIB_MODE, 0); // Use lzma for compression.
+            break;
+        }
+
         // Now configure and create a trace file for this CPU.
         astf_features_t features = { { 0 } };
 
@@ -107,32 +120,47 @@ public:
     }
 
     static std::unique_ptr<astf_writer_t::sink_t>
-    create_sink(astf_writer_t::cpuid_t cpuidx, const char *filename, bool max_compression)
+    create_sink(astf_writer_t::cpuid_t cpuidx, const char *filename,
+                astf_writer_t::compression_format_t compression)
     {
-        return std::make_unique<libastf_sink_t>(cpuidx, filename, max_compression);
+        return std::make_unique<libastf_sink_t>(cpuidx, filename, compression);
     }
 };
 
 analysis_tool_t *
 astf_writer_create(bool cpu_scheduling, unsigned int num_cores, uint64_t skip_refs,
-                   uint64_t sim_refs, unsigned int verbose, bool max_compression)
+                   uint64_t sim_refs, unsigned int verbose,
+                   const std::string &compression)
 {
+    astf_writer_t::compression_format_t decoded_compression =
+        astf_writer_t::compression_format_t::ZLIB;
+    if (compression == "zlib") {
+        decoded_compression = astf_writer_t::compression_format_t::ZLIB;
+    } else if (compression == "lzma") {
+        decoded_compression = astf_writer_t::compression_format_t::LZMA;
+    } else if (compression == "none") {
+        decoded_compression = astf_writer_t::compression_format_t::NONE;
+    } else {
+        ERRMSG("Usage error: -compress must be one of \"zlib\", \"lzma\", or \"none\"");
+        return nullptr;
+    }
+
     return new astf_writer_t(cpu_scheduling, num_cores, skip_refs, sim_refs, verbose,
-                             max_compression);
+                             decoded_compression);
 }
 
 const std::string astf_writer_t::TOOL_NAME = "ASTF writer";
 
 astf_writer_t::astf_writer_t(bool cpu_scheduling, unsigned int num_cores,
                              uint64_t skip_refs, uint64_t sim_refs, unsigned int verbose,
-                             bool max_compression,
+                             compression_format_t compression,
                              astf_writer_t::create_sink_t create_sink)
     : simulator_t(num_cores, skip_refs, 0, 0.0, sim_refs, cpu_scheduling, false, verbose)
     , create_sink_(std::move(create_sink))
     , trace_version_(-1)
     , filetype_(~0ULL)
     , need_branch_tracking_(false)
-    , max_compression_(max_compression)
+    , compression_(compression)
     , disable_tracer_(true)
     , saw_rseq_event_(false)
     , memref_count_(0)
@@ -150,9 +178,9 @@ astf_writer_t::astf_writer_t(bool cpu_scheduling, unsigned int num_cores,
 
 astf_writer_t::astf_writer_t(bool cpu_scheduling, unsigned int num_cores,
                              uint64_t skip_refs, uint64_t sim_refs, unsigned int verbose,
-                             bool max_compression)
-    : astf_writer_t(cpu_scheduling, num_cores, skip_refs, sim_refs, verbose,
-                    max_compression, libastf_sink_t::create_sink)
+                             compression_format_t compression)
+    : astf_writer_t(cpu_scheduling, num_cores, skip_refs, sim_refs, verbose, compression,
+                    libastf_sink_t::create_sink)
 {
 }
 
@@ -754,12 +782,16 @@ astf_writer_t::register_new_cpu(cpuid_t cpuidx)
 
     char filename[200];
 
-    if (max_compression_)
-        snprintf(filename, 199, "drmemtrace_cpu%03ld.basic.xz.astf", cpuidx);
-    else
-        snprintf(filename, 199, "drmemtrace_cpu%03ld.basic.gz.astf", cpuidx);
+    const char *compression_suffix = nullptr;
+    switch (compression_) {
+    case compression_format_t::NONE: compression_suffix = ""; break;
+    case compression_format_t::ZLIB: compression_suffix = ".gz"; break;
+    case compression_format_t::LZMA: compression_suffix = ".xz"; break;
+    }
+    snprintf(filename, 199, "drmemtrace_cpu%03ld.basic%s.astf", cpuidx,
+             compression_suffix);
 
-    newcpu.trace = create_sink_(cpuidx, filename, max_compression_);
+    newcpu.trace = create_sink_(cpuidx, filename, compression_);
 
     print_msg("Registered CPU ", cpuidx, " and opened trace: ", filename, "\n");
 }
