@@ -2390,6 +2390,7 @@ is_string_readable_without_exception(char *str, size_t *str_length /* OPTIONAL O
         return false;
 
 #ifndef LINUX_KERNEL
+    /* TRY_EXCEPT is not ported to kernel mode; use safe_read-based probing below. */
     dcontext_t *dcontext = get_thread_private_dcontext();
     if (dcontext != NULL) {
         TRY_EXCEPT(
