@@ -61,6 +61,14 @@
 namespace dynamorio {
 namespace drmemtrace {
 
+// With the default setting libastf will abort() on error so libastf functions should
+// always return ASTF_ERR_NONE.
+#define CHECK_ASTF_ERRNO(expr)              \
+    do {                                    \
+        IF_DEBUG(astf_errno_t err =)(expr); \
+        assert(err == ASTF_ERR_NONE);       \
+    } while (0)
+
 class libastf_sink_t : public astf_writer_t::sink_t {
 private:
     astf_ctx trace;
@@ -75,7 +83,7 @@ public:
         features.flags.single_el = 1;
         features.flags.timestamps = 1;
 
-        trace.open_write(filename, features);
+        CHECK_ASTF_ERRNO(trace.open_write(filename, features));
     }
 
     astf_errno_t
@@ -838,7 +846,7 @@ astf_writer_t::write_timestamp(cpu_state_t &cpu, uintptr_t timestamp)
     record.timestamp.type = ASTF_REC_TIMESTAMP;
     record.timestamp.unit = ASTF_TIME_UNIT_USEC;
     record.timestamp.value[0] = timestamp;
-    cpu.trace->write(&record, 1);
+    CHECK_ASTF_ERRNO(cpu.trace->write(&record, 1));
 
     cpu.timestamp_last_written = timestamp;
 }
@@ -862,7 +870,7 @@ astf_writer_t::write_context(const cpu_state_t &cpu,
     // (LEN + 1) * 16 = vl_bytes
     record.context.evl = (tid_entry.vl_bytes / 16) - 1;
 
-    cpu.trace->write(&record, 1);
+    CHECK_ASTF_ERRNO(cpu.trace->write(&record, 1));
 }
 
 static inline bool
@@ -1300,9 +1308,10 @@ astf_writer_t::process_cpu(cpu_state_t &cpu, thread_state_t &tid_entry, addr_t n
     }
 
     // Write the records to the ASTF output stream.
-    cpu.trace->write(&record, 1);
+    CHECK_ASTF_ERRNO(cpu.trace->write(&record, 1));
     if (extra_ea_records.size() > 0) {
-        cpu.trace->write(extra_ea_records.data(), extra_ea_records.size());
+        CHECK_ASTF_ERRNO(
+            cpu.trace->write(extra_ea_records.data(), extra_ea_records.size()));
     }
     cpu.stats.instr_count++;
 
@@ -1411,7 +1420,7 @@ astf_writer_t::close_traces(void)
             flush_instruction(cpu_exists->second, tid_entry, cpu_exists->second.tid,
                               tid_entry.timestamp);
         }
-        cpu_exists->second.trace->close();
+        CHECK_ASTF_ERRNO(cpu_exists->second.trace->close());
         print_stats(&(cpu_exists->second.stats));
         sum_stats(&(cpu_exists->second.stats));
     }
