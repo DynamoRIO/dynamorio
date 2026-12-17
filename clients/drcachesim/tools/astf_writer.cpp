@@ -80,6 +80,9 @@ public:
     {
         // Now configure and create a trace file for this CPU.
         astf_features_t features = { { 0 } };
+
+        // TODO i#8298: Add support for converting traces with kernel content into ASTF
+        // BasicPlus traces.
         features.flags.single_el = 1;
         features.flags.timestamps = 1;
 
@@ -229,15 +232,25 @@ astf_writer_t::process_memref(const memref_t &memref)
                 filetype_ = memref.marker.marker_value;
 
                 // Validate that this is for the only architecture we support.
-                if ((filetype_ & OFFLINE_FILE_TYPE_ARCH_AARCH64) == 0) {
+                if (!TESTALL(OFFLINE_FILE_TYPE_ARCH_AARCH64, filetype_)) {
                     print_msg("Error: Not an AArch64 trace, not supported\n");
                     return false;
                 }
 
                 // We need the instructions to be encoded in the trace (no old modules.log
                 // support).
-                if ((filetype_ & OFFLINE_FILE_TYPE_ENCODINGS) == 0) {
+                if (!TESTALL(OFFLINE_FILE_TYPE_ENCODINGS, filetype_)) {
                     print_msg("Error: No instruction encodings available in trace.\n");
+                    return false;
+                }
+
+                // TODO i#8298: Add support for converting traces with kernel content into
+                // ASTF BasicPlus traces.
+                if (TESTANY(OFFLINE_FILE_TYPE_WHOLE_SYSTEM |
+                                OFFLINE_FILE_TYPE_KERNEL_SYSCALLS,
+                            filetype_)) {
+                    print_msg("Error: astf_writer currently only supports  userspace "
+                              "traces.\n");
                     return false;
                 }
             }
