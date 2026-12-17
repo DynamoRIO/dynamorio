@@ -2385,14 +2385,12 @@ bool
 is_string_readable_without_exception(char *str, size_t *str_length /* OPTIONAL OUT */)
 {
     size_t length = 0;
-#ifndef LINUX_KERNEL
-    dcontext_t *dcontext = get_thread_private_dcontext();
-#endif
 
     if (str == NULL)
         return false;
 
 #ifndef LINUX_KERNEL
+    dcontext_t *dcontext = get_thread_private_dcontext();
     if (dcontext != NULL) {
         TRY_EXCEPT(
             dcontext, /* try */
