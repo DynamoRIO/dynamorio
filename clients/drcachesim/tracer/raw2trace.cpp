@@ -4436,9 +4436,8 @@ raw2trace_t::write(raw2trace_thread_data_t *tdata, const trace_entry_t *start,
                     if (prefix_start > start &&
                         !write_with_v2p_markers(tdata, start, prefix_start))
                         return false;
-                    if (!insert_post_chunk_encodings(tdata, it,
-                                                     *(decode_pcs + instr_ordinal),
-                                                     branch_target))
+                    if (!insert_post_chunk_encodings(
+                            tdata, it, *(decode_pcs + instr_ordinal), branch_target))
                         return false;
                     start = it + 1;
                 }
