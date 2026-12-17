@@ -6479,17 +6479,20 @@ test_v2p_tracefs_markers_for_page_size(void *drcontext, uint64_t page_size)
     const uint64_t PFN_THP_BASE = THP_PAGES;
     const uint64_t PFN_FUTURE = 2 * THP_PAGES + 0x100;
 
+    // Use a FILETIME-scale base matching real traces so could_entry_be_address()
+    // distinguishes these timestamps from tagged addresses.
+    constexpr uint64_t TIME_BASE = 0x0013000000000000;
     constexpr uint64_t TIME_SNAPSHOT = 0;
-    constexpr uint64_t TIME_BUF1_OPEN = 100;
-    constexpr uint64_t TIME_COW_MID_BUF1 = 140;
-    constexpr uint64_t TIME_FAULT_MID_BUF1 = 160;
-    constexpr uint64_t TIME_BUF1_CLOSE = 200;
-    constexpr uint64_t TIME_BUF2_OPEN = 300;
-    constexpr uint64_t TIME_THP_MID_BUF2 = 350;
-    constexpr uint64_t TIME_BUF2_CLOSE = 400;
-    constexpr uint64_t TIME_BUF3_OPEN = 400;
-    constexpr uint64_t TIME_BUF3_CLOSE = 500;
-    constexpr uint64_t TIME_FUTURE_MAP = 700;
+    constexpr uint64_t TIME_BUF1_OPEN = TIME_BASE + 100;
+    constexpr uint64_t TIME_COW_MID_BUF1 = TIME_BASE + 140;
+    constexpr uint64_t TIME_FAULT_MID_BUF1 = TIME_BASE + 160;
+    constexpr uint64_t TIME_BUF1_CLOSE = TIME_BASE + 200;
+    constexpr uint64_t TIME_BUF2_OPEN = TIME_BASE + 300;
+    constexpr uint64_t TIME_THP_MID_BUF2 = TIME_BASE + 350;
+    constexpr uint64_t TIME_BUF2_CLOSE = TIME_BASE + 400;
+    constexpr uint64_t TIME_BUF3_OPEN = TIME_BASE + 400;
+    constexpr uint64_t TIME_BUF3_CLOSE = TIME_BASE + 500;
+    constexpr uint64_t TIME_FUTURE_MAP = TIME_BASE + 700;
 
     std::ostringstream v2p_out(std::ios::binary);
 

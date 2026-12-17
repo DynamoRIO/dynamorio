@@ -4038,8 +4038,8 @@ public:
         instr_prefix_start_ = nullptr;
 
         if (type == TRACE_TYPE_MARKER && record.size == TRACE_MARKER_TYPE_TIMESTAMP) {
-            if (record.addr > tdata_->last_timestamp_)
-                tdata_->last_timestamp_ = record.addr;
+            if (record.addr > last_timestamp_)
+                last_timestamp_ = record.addr;
             return "";
         }
         if (type == TRACE_TYPE_MARKER && record.size == TRACE_MARKER_TYPE_PAGE_SIZE) {
@@ -4063,7 +4063,7 @@ public:
         // Apply all mapping events up to the current trace timestamp t1.
         while (event_idx_ < raw2trace_->v2p_tracefs_events_.size() &&
                raw2trace_->v2p_tracefs_events_[event_idx_].timestamp_us <=
-                   tdata_->last_timestamp_) {
+                   last_timestamp_) {
             apply_v2p_tracefs_event(raw2trace_->v2p_tracefs_events_[event_idx_++]);
         }
 
@@ -4139,7 +4139,7 @@ private:
             // buffer's closing timestamp (with some tolerance for clock-jitter) and
             // immediately apply all not-yet-applied mapping events up through that event.
             const uint64_t next_timestamp_us = raw2trace_->get_next_buffer_timestamp(
-                tdata_, lookahead_start, lookahead_end);
+                tdata_, lookahead_start, lookahead_end, last_timestamp_);
             const uint64_t max_ts =
                 (next_timestamp_us > UINT64_MAX - CLOCK_JITTER_TOLERANCE_US)
                 ? UINT64_MAX
@@ -4175,6 +4175,9 @@ private:
     raw2trace_thread_data_t *tdata_;
     // Next unapplied index in raw2trace_->v2p_tracefs_events_.
     size_t event_idx_ = 0;
+    // Latest trace timestamp observed in output order (independent of
+    // tdata_->last_timestamp_, which raw2trace may advance ahead of output).
+    uint64_t last_timestamp_ = 0;
     // Start of a held-back [ENCODING*, BRANCH_TARGET?] prefix group in the active buffer.
     const trace_entry_t *instr_prefix_start_ = nullptr;
 };
@@ -4185,6 +4188,18 @@ raw2trace_t::init_v2p_tracefs_injectors()
     for (auto &tdata : thread_data_) {
         tdata->v2p = std::make_unique<v2p_tracefs_injector_t>(this, tdata.get());
     }
+}
+
+// Returns true if entry is a genuine offline thread footer rather than a tagged
+// user memory address (e.g., AArch64 TBI, AMD UAI, or Intel LAM) whose top bits
+// happen to match OFFLINE_TYPE_EXTENDED / OFFLINE_EXT_TYPE_FOOTER. Genuine thread
+// footers always zero both payload fields (see offline_instru_t::append_thread_exit).
+static bool
+is_offline_thread_footer(const offline_entry_t &entry)
+{
+    return entry.extended.type == OFFLINE_TYPE_EXTENDED &&
+        entry.extended.ext == OFFLINE_EXT_TYPE_FOOTER && entry.extended.valueA == 0 &&
+        entry.extended.valueB == 0;
 }
 
 // Reads ahead on demand in tdata's raw offline stream up to the next
@@ -4198,12 +4213,14 @@ raw2trace_t::peek_next_buffer_timestamp(raw2trace_thread_data_t *tdata)
 {
     // First check entries already buffered in pre_read without consuming them.
     for (const offline_entry_t &e : tdata->pre_read) {
-        if (e.timestamp.type == OFFLINE_TYPE_TIMESTAMP) {
+        // Tagged addresses (AArch64 TBI, AMD UAI, Intel LAM) can have top bits
+        // matching OFFLINE_TYPE_TIMESTAMP. Use !could_entry_be_address() to rule
+        // them out (see offline_type_t in trace_entry.h).
+        if (e.timestamp.type == OFFLINE_TYPE_TIMESTAMP && !could_entry_be_address(e)) {
             tdata->next_buffer_timestamp_us = e.timestamp.usec;
             return;
         }
-        if (e.extended.type == OFFLINE_TYPE_EXTENDED &&
-            e.extended.ext == OFFLINE_EXT_TYPE_FOOTER) {
+        if (is_offline_thread_footer(e)) {
             tdata->next_buffer_timestamp_us = tdata->last_timestamp_;
             return;
         }
@@ -4220,18 +4237,18 @@ raw2trace_t::peek_next_buffer_timestamp(raw2trace_thread_data_t *tdata)
                                            tdata->pre_read.end());
     tdata->pre_read.clear();
 
-    uint64_t found_ts = tdata->last_timestamp_;
+    uint64_t found_timestamp = tdata->last_timestamp_;
     for (;;) {
         const offline_entry_t *next = get_next_entry(tdata);
         if (next == nullptr)
             break;
         lookahead.push_back(*next);
-        if (next->timestamp.type == OFFLINE_TYPE_TIMESTAMP) {
-            found_ts = next->timestamp.usec;
+        if (next->timestamp.type == OFFLINE_TYPE_TIMESTAMP &&
+            !could_entry_be_address(*next)) {
+            found_timestamp = next->timestamp.usec;
             break;
         }
-        if (next->extended.type == OFFLINE_TYPE_EXTENDED &&
-            next->extended.ext == OFFLINE_EXT_TYPE_FOOTER) {
+        if (is_offline_thread_footer(*next)) {
             break;
         }
     }
@@ -4240,20 +4257,24 @@ raw2trace_t::peek_next_buffer_timestamp(raw2trace_thread_data_t *tdata)
     tdata->last_entry = saved_last;
     tdata->last_entry_is_split = saved_is_split;
     tdata->last_split_first_entry = saved_split_first;
-    tdata->next_buffer_timestamp_us = found_ts;
+    tdata->next_buffer_timestamp_us = found_timestamp;
 }
 
-// Returns the first trace timestamp in [start, end), or reads ahead on demand in
-// tdata's raw offline stream when no timestamp is already buffered in [start, end).
+// Returns the first trace timestamp in [start, end), or tdata->last_timestamp_ if
+// raw2trace already advanced past cur_timestamp_us ahead of output order, or reads ahead
+// on demand in tdata's raw offline stream.
 uint64_t
 raw2trace_t::get_next_buffer_timestamp(raw2trace_thread_data_t *tdata,
                                        const trace_entry_t *start,
-                                       const trace_entry_t *end)
+                                       const trace_entry_t *end,
+                                       uint64_t cur_timestamp_us)
 {
     for (const trace_entry_t *jt = start; jt < end; ++jt) {
         if (jt->type == TRACE_TYPE_MARKER && jt->size == TRACE_MARKER_TYPE_TIMESTAMP)
             return jt->addr;
     }
+    if (tdata->last_timestamp_ > cur_timestamp_us)
+        return tdata->last_timestamp_;
     if (tdata->next_buffer_timestamp_us == 0)
         peek_next_buffer_timestamp(tdata);
     return tdata->next_buffer_timestamp_us;
