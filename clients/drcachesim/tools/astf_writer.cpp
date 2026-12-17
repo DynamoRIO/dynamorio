@@ -74,7 +74,8 @@ private:
     astf_ctx trace;
 
 public:
-    libastf_sink_t(ssize_t cpuidx, const char *filename, bool max_compression)
+    libastf_sink_t(astf_writer_t::cpuid_t cpuidx, const char *filename,
+                   bool max_compression)
         : trace(max_compression ? ASTF_PRESET_COMPRESSION_MAX
                                 : ASTF_PRESET_COMPRESSION_FAST)
     {
@@ -106,7 +107,7 @@ public:
     }
 
     static std::unique_ptr<astf_writer_t::sink_t>
-    create_sink(ssize_t cpuidx, const char *filename, bool max_compression)
+    create_sink(astf_writer_t::cpuid_t cpuidx, const char *filename, bool max_compression)
     {
         return std::make_unique<libastf_sink_t>(cpuidx, filename, max_compression);
     }
@@ -365,8 +366,8 @@ astf_writer_t::process_memref(const memref_t &memref)
             memref_pid_t pid = memref.marker.pid;
 
             size_t curtime = tid_entry.timestamp;
-            ssize_t oldcpuidx = tid_entry.cpuid;
-            ssize_t newcpuidx = knob_cpu_scheduling_ ? memref.marker.marker_value
+            cpuid_t oldcpuidx = tid_entry.cpuid;
+            cpuid_t newcpuidx = knob_cpu_scheduling_ ? memref.marker.marker_value
                                                      : simulator_t::core_for_thread(tid);
 
             // First check if the thread migrated from a different CPU.
@@ -440,7 +441,7 @@ astf_writer_t::process_memref(const memref_t &memref)
         // Start of a kernel-initiated transfer, e.g. signal handler entry, or effect of
         // rseq abort.
         case TRACE_MARKER_TYPE_KERNEL_EVENT: {
-            ssize_t cpuidx = tid_entry.cpuid;
+            cpuid_t cpuidx = tid_entry.cpuid;
             if (cpuidx == -1) {
                 print_msg("Error: TID ", tid,
                           " not mapped to a CPU, but received a kernel event?\n");
@@ -507,7 +508,7 @@ astf_writer_t::process_memref(const memref_t &memref)
 
         // Kernel-initiated transfer, usually a return from signal after a syscall.
         case TRACE_MARKER_TYPE_KERNEL_XFER: {
-            ssize_t cpuidx = tid_entry.cpuid;
+            cpuid_t cpuidx = tid_entry.cpuid;
             if (cpuidx == -1) {
                 print_msg("Error: TID ", tid,
                           " not mapped to a CPU, but received a kernel xfer event?\n");
@@ -546,7 +547,7 @@ astf_writer_t::process_memref(const memref_t &memref)
         type_is_prefetch(memref.data.type) ||
         (memref.data.type >= TRACE_TYPE_INSTR_FLUSH &&
          memref.data.type <= TRACE_TYPE_DATA_FLUSH_END)) {
-        ssize_t cpuidx = tid_entry.cpuid;
+        cpuid_t cpuidx = tid_entry.cpuid;
         if (cpuidx == -1) {
             print_msg("Error: TID ", tid,
                       " not mapped to a CPU, but made a memory access?\n");
@@ -576,7 +577,7 @@ astf_writer_t::process_memref(const memref_t &memref)
         cpu.instr_pending.data.push_back(memref.data);
         return true;
     } else if (memref.data.type == TRACE_TYPE_THREAD_EXIT) {
-        ssize_t cpuidx = tid_entry.cpuid;
+        cpuid_t cpuidx = tid_entry.cpuid;
         if (cpuidx != -1) {
             // Flush any pending instructions if the cpu has not already been unmapped.
             cpu_state_t &cpu = cpumap_.at(cpuidx);
@@ -599,13 +600,13 @@ astf_writer_t::process_memref(const memref_t &memref)
     }
 
     // Update the instruction counts for the right CPU.
-    ssize_t cpuid = tid_entry.cpuid;
+    cpuid_t cpuid = tid_entry.cpuid;
 
     if (cpuid == -1 && !knob_cpu_scheduling_) {
         // If cpu_scheduling is not specified sometimes the simulator schedules a
         // different thread on a CPU without a preceding TRACE_MARKER_TYPE_CPU_ID marker.
         // Update the thread and CPU state here.
-        ssize_t cpuidx = simulator_t::core_for_thread(tid);
+        cpuid_t cpuidx = simulator_t::core_for_thread(tid);
         cpu_state_t &cpu = cpumap_.at(cpuidx);
         auto old_tid = cpu.tid;
 
@@ -734,7 +735,7 @@ astf_writer_t::print_results()
 }
 
 void
-astf_writer_t::register_new_cpu(ssize_t cpuidx)
+astf_writer_t::register_new_cpu(cpuid_t cpuidx)
 {
     // Register a new CPU in the CPU map, and create/open a corresponding ASTF trace file
     // through libastf.
@@ -1452,7 +1453,7 @@ astf_writer_t::close_traces(void)
 }
 
 void
-astf_writer_t::print_instr(const ssize_t cpuid)
+astf_writer_t::print_instr(const cpuid_t cpuid)
 {
     cpu_state_t &cpu = cpumap_.at(cpuid);
     struct _memref_instr_t instr = cpu.instr_pending.instr;

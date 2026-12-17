@@ -153,19 +153,21 @@ public:
     }
 };
 
-using cpuidx_to_trace_map_t = std::unordered_map<ssize_t, std::vector<astf_record>>;
+using cpuid_to_trace_map_t =
+    std::unordered_map<astf_writer_t::cpuid_t, std::vector<astf_record>>;
 
 // Convert a trace of drmemtrace memref_t into ASTF astf_records.
-cpuidx_to_trace_map_t
+cpuid_to_trace_map_t
 process_trace(const std::vector<memref_t> &memrefs, uint64_t skip_refs = 0,
               uint64_t sim_refs = 0, unsigned int num_cores = 4,
               bool cpu_scheduling = true, bool assert_on_error = true)
 {
     // All produced traces will be collected into this container.
-    cpuidx_to_trace_map_t traces;
+    cpuid_to_trace_map_t traces;
 
-    auto create_sink = [&](ssize_t cpuidx, const char *filename, bool max_compression) {
-        return std::make_unique<test_sink_t>(traces[cpuidx]);
+    auto create_sink = [&](astf_writer_t::cpuid_t cpuid, const char *filename,
+                           bool max_compression) {
+        return std::make_unique<test_sink_t>(traces[cpuid]);
     };
 
     { // force astf_writer destructor to be called before we return traces.
@@ -256,7 +258,7 @@ basic_test(void *drcontext)
     const std::vector<memref_t> memrefs =
         add_encodings_to_memrefs(ilist, memref_setup, BASE_ADDR, false, true);
 
-    const cpuidx_to_trace_map_t traces = process_trace(memrefs);
+    const cpuid_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
     const std::vector<astf_record> trace = traces.at(CPUID);
 
@@ -329,7 +331,7 @@ trace_access(void *drcontext, instr_t *ldst, access_type_t access_type,
     instrlist_remove(ilist, ldst);
     instrlist_destroy(drcontext, ilist);
 
-    const cpuidx_to_trace_map_t traces = process_trace(memrefs);
+    const cpuid_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
     return traces.at(CPUID);
 }
@@ -670,7 +672,7 @@ test_prefetch_cache(void *drcontext, instr_t *instr, trace_type_t operation)
     const std::vector<memref_t> memrefs =
         add_encodings_to_memrefs(ilist, memref_setup, BASE_ADDR, false, true);
 
-    const cpuidx_to_trace_map_t traces = process_trace(memrefs);
+    const cpuid_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
     const std::vector<astf_record> trace = traces.at(CPUID);
 
@@ -791,7 +793,7 @@ test_branch(void *drcontext,
     const std::vector<memref_t> memrefs =
         add_encodings_to_memrefs(ilist, memref_setup, BASE_ADDR, false, true);
 
-    const cpuidx_to_trace_map_t traces = process_trace(memrefs);
+    const cpuid_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
     const std::vector<astf_record> trace = traces.at(CPUID);
 
@@ -919,7 +921,7 @@ test_thread_migration(void *drcontext)
     const std::vector<memref_t> memrefs =
         add_encodings_to_memrefs(ilist, memref_setup, BASE_ADDR, false, true);
 
-    const cpuidx_to_trace_map_t traces = process_trace(memrefs);
+    const cpuid_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 2);
     const std::vector<astf_record> cpu1_trace = traces.at(CPU1_ID);
     const std::vector<astf_record> cpu2_trace = traces.at(CPU2_ID);
@@ -1005,7 +1007,7 @@ test_multiple_threads(void *drcontext)
     const std::vector<memref_t> memrefs =
         add_encodings_to_memrefs(ilist, memref_setup, BASE_ADDR, false, true);
 
-    const cpuidx_to_trace_map_t traces = process_trace(memrefs);
+    const cpuid_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
     const std::vector<astf_record> trace = traces.at(CPUID);
 
@@ -1088,7 +1090,7 @@ test_syscall(void *drcontext)
     const std::vector<memref_t> memrefs =
         add_encodings_to_memrefs(ilist, memref_setup, BASE_ADDR, false, true);
 
-    const cpuidx_to_trace_map_t traces = process_trace(memrefs);
+    const cpuid_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
     const std::vector<astf_record> trace = traces.at(CPUID);
 
@@ -1267,7 +1269,7 @@ test_signal_handler(void *drcontext)
     const std::vector<memref_t> memrefs =
         add_encodings_to_memrefs(ilist, memref_setup, BASE_ADDR, false, true);
 
-    const cpuidx_to_trace_map_t traces = process_trace(memrefs);
+    const cpuid_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
     const std::vector<astf_record> trace = traces.at(CPUID);
 
@@ -1338,7 +1340,7 @@ test_sve_contiguous_access(void *drcontext, instr_t *ldst, access_type_t access_
         add_encodings_to_memrefs(ilist, memref_setup, BASE_ADDR, false, true);
     const uint32_t iword = instr_get_raw_word(ldst, 0);
 
-    const cpuidx_to_trace_map_t traces = process_trace(memrefs);
+    const cpuid_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
     const std::vector<astf_record> trace = traces.at(CPUID);
 
@@ -1450,7 +1452,7 @@ trace_sve_scatter_gather_access(void *drcontext, instr_t *instr, bool load,
     instrlist_remove(ilist, instr);
     instrlist_destroy(drcontext, ilist);
 
-    const cpuidx_to_trace_map_t traces = process_trace(memrefs);
+    const cpuid_to_trace_map_t traces = process_trace(memrefs);
     ASSERT_EQ(traces.size(), 1);
     return traces.at(CPUID);
 }
@@ -1586,7 +1588,7 @@ test_skip_refs(void *drcontext)
     instrlist_clear_and_destroy(drcontext, ilist);
 
     // First test normal case where all memrefs are processed.
-    const cpuidx_to_trace_map_t traces = process_trace(memrefs);
+    const cpuid_to_trace_map_t traces = process_trace(memrefs);
 
     ASSERT_EQ(traces.size(), 1);
     const std::vector<astf_record> trace = traces.at(CPUID);
@@ -1597,7 +1599,7 @@ test_skip_refs(void *drcontext)
     ASSERT_EQ(trace.size(), 203);
 
     // Test skipping the first 20 refs.
-    const cpuidx_to_trace_map_t traces2 = process_trace(memrefs, /*skip_refs=*/20);
+    const cpuid_to_trace_map_t traces2 = process_trace(memrefs, /*skip_refs=*/20);
 
     ASSERT_EQ(traces2.size(), 1);
     const std::vector<astf_record> &trace2 = traces2.at(CPUID);
@@ -1608,7 +1610,7 @@ test_skip_refs(void *drcontext)
     ASSERT_EQ(trace2.size(), 102);
 
     // Test skipping 20 refs and then processing 20 refs.
-    const cpuidx_to_trace_map_t traces3 =
+    const cpuid_to_trace_map_t traces3 =
         process_trace(memrefs, /*skip_refs=*/20, /*sim_refs=*/20);
 
     ASSERT_EQ(traces3.size(), 1);
@@ -1684,7 +1686,7 @@ test_cores_param(void *drcontext)
     const std::vector<memref_t> memrefs =
         add_encodings_to_memrefs(ilist, memref_setup, BASE_ADDR, false, true);
 
-    const cpuidx_to_trace_map_t traces =
+    const cpuid_to_trace_map_t traces =
         process_trace(memrefs, /*skip_refs=*/0, /*sim_refs=*/0,
                       /*num_cores=*/1, /*cpu_scheduling=*/false);
     ASSERT_EQ(traces.size(), 1);

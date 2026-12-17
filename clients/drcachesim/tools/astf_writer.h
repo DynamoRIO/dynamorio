@@ -67,8 +67,10 @@ public:
         }
     };
 
+    using cpuid_t = ssize_t;
+
     using create_sink_t = std::function<std::unique_ptr<sink_t>(
-        ssize_t cpuidx, const char *filename, bool max_compression)>;
+        cpuid_t cpuidx, const char *filename, bool max_compression)>;
 
 private:
     static const std::string TOOL_NAME;
@@ -122,7 +124,7 @@ private:
 
     // Per-thread data structure.
     struct thread_state_t {
-        ssize_t cpuid; // CPU this TID is currently running on, -1 means the thread was
+        cpuid_t cpuid; // CPU this TID is currently running on, -1 means the thread was
                        // descheduled.
         uintptr_t timestamp; // Last timestamp seen for this TID.
         bool started;        // Has this TID seen instructions yet (except bogus SVC?)
@@ -141,7 +143,7 @@ private:
 
     // Per-CPU data structure.
     struct cpu_state_t {
-        ssize_t cpuidx;
+        cpuid_t cpuidx;
         memref_tid_t tid;          // Last TID seen on this CPU.
         memref_pid_t pid;          // Last PID seen on this CPU.
         uint64_t timestamp_mapped; // Last timestamp the TID was mapped onto this CPU.
@@ -164,7 +166,7 @@ private:
     };
 
     // Hash table of CPU ids to per-CPU data.
-    std::unordered_map<ssize_t, cpu_state_t> cpumap_;
+    std::unordered_map<cpuid_t, cpu_state_t> cpumap_;
 
 public:
     astf_writer_t(bool cpu_scheduling, unsigned int num_cores, uint64_t skip_refs,
@@ -184,7 +186,7 @@ public:
 private:
     // Create a new CPU object.
     void
-    register_new_cpu(ssize_t cpuid);
+    register_new_cpu(cpuid_t cpuid);
 
     // Flush the pending instruction to the trace. Returns false if there was an error
     // processing any pending instruction.
@@ -227,7 +229,7 @@ private:
 
     // Print disassembly of instruction pending on given CPU for debugging.
     void
-    print_instr(const ssize_t cpuid);
+    print_instr(const cpuid_t cpuid);
 
     // std::cerr wrapper which prefixes messages with timestamp/instruction/memref counts
     // for debugging convenience.
