@@ -868,6 +868,7 @@ astf_writer_t::write_context(const cpu_state_t &cpu,
 
     // evl uses the same format as ZCR_Elx.LEN where
     // (LEN + 1) * 16 = vl_bytes
+    assert(tid_entry.vl_bytes != 0);
     record.context.evl = (tid_entry.vl_bytes / 16) - 1;
 
     CHECK_ASTF_ERRNO(cpu.trace->write(&record, 1));
@@ -1266,6 +1267,7 @@ astf_writer_t::process_cpu(cpu_state_t &cpu, thread_state_t &tid_entry, addr_t n
     if (memory_accesses.size() > 0) {
         // Finish processing the memory records and convert them to ASTF.
         split_large_accesses(memory_accesses);
+        assert(tid_entry.page_size_bytes != 0);
         split_page_crossing_accesses(memory_accesses, tid_entry.page_size_bytes);
 
         // The first access is recorded in the instruction record.
