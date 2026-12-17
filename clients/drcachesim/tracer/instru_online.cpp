@@ -96,6 +96,12 @@ online_instru_t::get_instr_count(byte *buf_ptr) const
     return 1;
 }
 
+uint64_t
+online_instru_t::count_buffer_instrs(byte *start, byte *end) const
+{
+    return count_buffer_instrs_impl<online_instru_t, trace_entry_t>(this, start, end);
+}
+
 addr_t
 online_instru_t::get_entry_addr(void *drcontext, byte *buf_ptr)
 {

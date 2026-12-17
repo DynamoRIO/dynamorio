@@ -210,6 +210,8 @@ public:
     get_entry_size(byte *buf_ptr) const = 0;
     virtual int
     get_instr_count(byte *buf_ptr) const = 0;
+    virtual uint64_t
+    count_buffer_instrs(byte *start, byte *end) const = 0;
     virtual addr_t
     get_entry_addr(void *drcontext, byte *buf_ptr) = 0;
     virtual void
@@ -326,6 +328,20 @@ public:
                        DR_PARAM_OUT bool *scratch_used = NULL);
 
 protected:
+    // Shared loop helper that sums the instruction counts of all trace entries in
+    // [start, end), allowing the compiler to inline each subclass's entry size and
+    // per-entry get_instr_count() implementation.
+    template <typename Subclass, typename EntryT>
+    static uint64_t
+    count_buffer_instrs_impl(const Subclass *self, byte *start, byte *end)
+    {
+        DR_ASSERT(start >= end || (end - start) % sizeof(EntryT) == 0);
+        uint64_t count = 0;
+        for (byte *p = start; p < end; p += sizeof(EntryT))
+            count += static_cast<uint64_t>(self->Subclass::get_instr_count(p));
+        return count;
+    }
+
     void (*insert_load_buf_ptr_)(void *, instrlist_t *, instr_t *, reg_id_t);
     // Whether each data ref needs its own PC and type entry (i.e.,
     // this info cannot be inferred from surrounding icache entries).
@@ -359,6 +375,8 @@ public:
     get_entry_size(byte *buf_ptr) const override;
     int
     get_instr_count(byte *buf_ptr) const override;
+    uint64_t
+    count_buffer_instrs(byte *start, byte *end) const override;
     addr_t
     get_entry_addr(void *drcontext, byte *buf_ptr) override;
     void
@@ -456,6 +474,8 @@ public:
     get_entry_size(byte *buf_ptr) const override;
     int
     get_instr_count(byte *buf_ptr) const override;
+    uint64_t
+    count_buffer_instrs(byte *start, byte *end) const override;
     addr_t
     get_entry_addr(void *drcontext, byte *buf_ptr) override;
     void

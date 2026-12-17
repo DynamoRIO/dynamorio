@@ -294,6 +294,12 @@ offline_instru_t::get_instr_count(byte *buf_ptr) const
     return entry->pc.instr_count;
 }
 
+uint64_t
+offline_instru_t::count_buffer_instrs(byte *start, byte *end) const
+{
+    return count_buffer_instrs_impl<offline_instru_t, offline_entry_t>(this, start, end);
+}
+
 addr_t
 offline_instru_t::get_entry_addr(void *drcontext, byte *buf_ptr)
 {
