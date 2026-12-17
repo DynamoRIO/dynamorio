@@ -147,7 +147,7 @@ instr_is_seg_ref_load(dcontext_t *dcontext, instr_t *inst)
 {
 #    ifdef X86
     /* This won't fault but we don't want "unsupported mangle instr" message. */
-    if (!instr_is_our_mangling(inst) || !INTERNAL_OPTION(mangle_app_seg))
+    if (!INTERNAL_OPTION(mangle_app_seg) || !instr_is_our_mangling(inst))
         return false;
     /* Look for the load of either segment base */
     if (instr_is_tls_restore(inst, REG_NULL /*don't care*/,
@@ -241,7 +241,7 @@ instr_is_rseq_mangling(dcontext_t *dcontext, instr_t *inst)
 static bool
 instr_is_segment_mangling(dcontext_t *dcontext, instr_t *instr)
 {
-    if (!instr_is_our_mangling(instr) || !INTERNAL_OPTION(mangle_app_seg))
+    if (!INTERNAL_OPTION(mangle_app_seg) || !instr_is_our_mangling(instr))
         return false;
     /* Look for mangle_mov_seg() patterns. */
     int opc = instr_get_opcode(instr);
