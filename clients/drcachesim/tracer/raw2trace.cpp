@@ -4214,9 +4214,10 @@ raw2trace_t::peek_next_buffer_timestamp(raw2trace_thread_data_t *tdata)
     // First check entries already buffered in pre_read without consuming them.
     for (const offline_entry_t &e : tdata->pre_read) {
         // Tagged addresses (AArch64 TBI, AMD UAI, Intel LAM) can have top bits
-        // matching OFFLINE_TYPE_TIMESTAMP. Use !could_entry_be_address() to rule
-        // them out (see offline_type_t in trace_entry.h).
-        if (e.timestamp.type == OFFLINE_TYPE_TIMESTAMP && !could_entry_be_address(e)) {
+        // matching OFFLINE_TYPE_TIMESTAMP on 64-bit. Use !could_entry_be_address()
+        // to rule them out (see offline_type_t in trace_entry.h).
+        if (e.timestamp.type == OFFLINE_TYPE_TIMESTAMP &&
+            IF_X64_ELSE(!could_entry_be_address(e), true)) {
             tdata->next_buffer_timestamp_us = e.timestamp.usec;
             return;
         }
@@ -4244,7 +4245,7 @@ raw2trace_t::peek_next_buffer_timestamp(raw2trace_thread_data_t *tdata)
             break;
         lookahead.push_back(*next);
         if (next->timestamp.type == OFFLINE_TYPE_TIMESTAMP &&
-            !could_entry_be_address(*next)) {
+            IF_X64_ELSE(!could_entry_be_address(*next), true)) {
             found_timestamp = next->timestamp.usec;
             break;
         }

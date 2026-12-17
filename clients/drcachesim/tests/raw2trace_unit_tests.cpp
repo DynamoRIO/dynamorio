@@ -6479,9 +6479,9 @@ test_v2p_tracefs_markers_for_page_size(void *drcontext, uint64_t page_size)
     const uint64_t PFN_THP_BASE = THP_PAGES;
     const uint64_t PFN_FUTURE = 2 * THP_PAGES + 0x100;
 
-    // Use a FILETIME-scale base matching real traces so could_entry_be_address()
-    // distinguishes these timestamps from tagged addresses.
-    constexpr uint64_t TIME_BASE = 0x0013000000000000;
+    // Use a FILETIME-scale base matching real traces on 64-bit so
+    // could_entry_be_address() distinguishes these timestamps from tagged addresses.
+    constexpr uint64_t TIME_BASE = IF_X64_ELSE(0x0013000000000000, 0x13000000);
     constexpr uint64_t TIME_SNAPSHOT = 0;
     constexpr uint64_t TIME_BUF1_OPEN = TIME_BASE + 100;
     constexpr uint64_t TIME_COW_MID_BUF1 = TIME_BASE + 140;
