@@ -562,9 +562,16 @@ astf_writer_t::process_memref(const memref_t &memref)
         // processed together with the instruction.
         cpu.instr_pending.data.push_back(memref.data);
         return true;
+    } else if (memref.data.type == TRACE_TYPE_THREAD_EXIT) {
+        ssize_t cpuidx = tid_entry.cpuid;
+        if (cpuidx != -1) {
+            // Flush any pending instructions if the cpu has not already been unmapped.
+            cpu_state_t &cpu = cpumap_.at(cpuidx);
+            return flush_instruction(cpu, tid_entry, tid);
+        }
+        return true;
     } else if ((memref.data.type == TRACE_TYPE_INSTR_NO_FETCH) ||
-               (memref.data.type == TRACE_TYPE_THREAD ||
-                memref.data.type == TRACE_TYPE_THREAD_EXIT)) {
+               (memref.data.type == TRACE_TYPE_THREAD)) {
         // None of these markers are currently used by the ASTF writer.
         return true;
     }
@@ -745,7 +752,7 @@ astf_writer_t::register_new_cpu(ssize_t cpuidx)
 
 bool
 astf_writer_t::flush_instruction(cpu_state_t &cpu, thread_state_t &tid_entry,
-                                 memref_tid_t tid, uintptr_t timestamp)
+                                 memref_tid_t tid)
 {
     if (cpu.instr_valid) {
         if (cpu.branch_pending) {
@@ -780,7 +787,7 @@ astf_writer_t::unmap_thread_from_cpu(cpu_state_t &cpu, thread_state_t &tid_entry
                                      memref_tid_t tid, uintptr_t timestamp)
 {
     // Should flush CPU's instruction if it is still held but not a branch.
-    if (!flush_instruction(cpu, tid_entry, tid, timestamp))
+    if (!flush_instruction(cpu, tid_entry, tid))
         return false;
 
     cpu.tid = 0;
@@ -1418,8 +1425,7 @@ astf_writer_t::close_traces(void)
         // Flush and close the associated ASTF trace.
         if (cpu_exists->second.instr_valid) {
             auto tid_entry = tidmap_[cpu_exists->second.tid];
-            flush_instruction(cpu_exists->second, tid_entry, cpu_exists->second.tid,
-                              tid_entry.timestamp);
+            flush_instruction(cpu_exists->second, tid_entry, cpu_exists->second.tid);
         }
         CHECK_ASTF_ERRNO(cpu_exists->second.trace->close());
         print_stats(&(cpu_exists->second.stats));

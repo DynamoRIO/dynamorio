@@ -189,8 +189,7 @@ private:
     // Flush the pending instruction to the trace. Returns false if there was an error
     // processing any pending instruction.
     bool
-    flush_instruction(cpu_state_t &cpu, thread_state_t &tid_entry, memref_tid_t tid,
-                      uintptr_t timestamp);
+    flush_instruction(cpu_state_t &cpu, thread_state_t &tid_entry, memref_tid_t tid);
 
     // Returns false if there was an error processing any pending instruction during
     // unmap.
