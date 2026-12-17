@@ -95,7 +95,6 @@ public:
     astf_errno_t
     write(const astf_record *buffer, size_t nrecords) override
     {
-
         return trace.write(buffer, nrecords);
     }
 
