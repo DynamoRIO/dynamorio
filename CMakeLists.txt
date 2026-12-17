@@ -2058,7 +2058,7 @@ int main(void) {
 endif ()
 
 if (BUILD_CLIENTS)
-  if (AARCH64)
+  if (AARCH64 AND NOT ANDROID)
     find_library(liblzma lzma)
     if (NOT liblzma)
       message(FATAL_ERROR "liblzma is required to build astf_writer.")
