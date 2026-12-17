@@ -1034,8 +1034,8 @@ This will generate a drmemtrace.cpu%03d.basic.gz.astf for each CPU present in
 the drmemtrace.
 
 Alternatively, -cpu_scheduling can be omitted and -cores <i>n</i> can be specified
-to use drcachesim's CPU scheduling algorithm on <i>n</i> cores. This is not
-recommended in the general case, however, this can be used to create <i>n</i>
+to use drmemtrace's CPU scheduling algorithm on <i>n</i> cores. This is not
+recommended in the general case; however, this can be used to create <i>n</i>
 individual traces, for example to create an ASTF trace of just one individual
 thread and ignoring its original migrations between CPUs.
 
