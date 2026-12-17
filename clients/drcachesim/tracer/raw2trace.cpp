@@ -3868,21 +3868,23 @@ raw2trace_t::append_encoding(raw2trace_thread_data_t *tdata, app_pc pc,
 
 bool
 raw2trace_t::insert_post_chunk_encodings(raw2trace_thread_data_t *tdata,
-                                         const trace_entry_t *instr, app_pc decode_pc)
+                                         const trace_entry_t *instr, app_pc decode_pc,
+                                         const trace_entry_t *branch_target)
 {
     trace_entry_t encodings[WRITE_BUFFER_SIZE];
     trace_entry_t *buf = encodings;
     log(4, "Adding post-chunk-boundary encoding entry for decode=%p app=%p\n", decode_pc,
         instr->addr);
+    if (branch_target != nullptr)
+        *buf++ = *branch_target;
     if (!append_encoding(tdata, decode_pc, instr->size, buf, encodings))
         return false;
-    if (!tdata->out_file->write(reinterpret_cast<const char *>(encodings),
-                                reinterpret_cast<const char *>(buf) -
-                                    reinterpret_cast<const char *>(encodings))) {
-        tdata->error = "Failed to write to output file";
+    if (static_cast<size_t>(buf - encodings) + 1 > WRITE_BUFFER_SIZE) {
+        tdata->error = "Post-chunk encoding buffer overflow";
         return false;
     }
-    return true;
+    *buf++ = *instr;
+    return write_with_v2p_markers(tdata, encodings, buf);
 }
 
 void
@@ -4420,13 +4422,23 @@ raw2trace_t::write(raw2trace_thread_data_t *tdata, const trace_entry_t *start,
                     // with it->size == 0)? We're anyway skipping over those entries here
                     // so maybe we could avoid adding them to decode_pcs.
                     (record_encoding_emitted(tdata, *(decode_pcs + instr_ordinal))) {
-                    // Write any data we were waiting until post-loop to write.
-                    if (it > start && !write_with_v2p_markers(tdata, start, it))
+                    const trace_entry_t *branch_target = nullptr;
+                    const trace_entry_t *prefix_start = it;
+                    if (it > start && (it - 1)->type == TRACE_TYPE_MARKER &&
+                        (it - 1)->size == TRACE_MARKER_TYPE_BRANCH_TARGET) {
+                        branch_target = it - 1;
+                        prefix_start = it - 1;
+                    }
+                    // Write any data we were waiting until post-loop to write, then
+                    // write the re-emitted encoding(s), optional branch target, and
+                    // instruction together through write_with_v2p_markers() so v2p
+                    // markers precede TRACE_TYPE_ENCODING.
+                    if (prefix_start > start &&
+                        !write_with_v2p_markers(tdata, start, prefix_start))
                         return false;
                     if (!insert_post_chunk_encodings(tdata, it,
-                                                     *(decode_pcs + instr_ordinal)))
-                        return false;
-                    if (!write_with_v2p_markers(tdata, it, it + 1))
+                                                     *(decode_pcs + instr_ordinal),
+                                                     branch_target))
                         return false;
                     start = it + 1;
                 }
