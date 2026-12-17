@@ -364,7 +364,7 @@ astf_writer_t::process_memref(const memref_t &memref)
                     print_msg("TID ", tid, " was descheduled, starts executing on CPU ",
                               newcpuidx, "\n");
             } else if (oldcpuidx != newcpuidx) {
-                cpu_state_t &oldcpu = cpumap_[oldcpuidx];
+                cpu_state_t &oldcpu = cpumap_.at(oldcpuidx);
                 // Thread migrated to a different CPU, remove it from the previous CPU.
                 if (knob_verbose_ > 0)
                     print_msg("TID ", tid, " moved from CPU ", oldcpuidx, " to CPU ",
@@ -382,13 +382,13 @@ astf_writer_t::process_memref(const memref_t &memref)
                 // map.
                 register_new_cpu(newcpuidx);
             }
-            cpu_state_t &newcpu = cpumap_[newcpuidx];
+            cpu_state_t &newcpu = cpumap_.at(newcpuidx);
 
             if (tid != newcpu.tid) {
                 // If there was a previously valid TID on this CPU, unmap it.
                 if (newcpu.tid != 0) {
                     memref_tid_t oldtid = newcpu.tid;
-                    thread_state_t &oldtid_entry = tidmap_[oldtid];
+                    thread_state_t &oldtid_entry = tidmap_.at(oldtid);
                     if (knob_verbose_ > 0)
                         print_msg("TID ", oldtid, " replaced with ", tid, " on CPU ",
                                   newcpuidx, ", after executing there for ",
@@ -434,7 +434,7 @@ astf_writer_t::process_memref(const memref_t &memref)
                           " not mapped to a CPU, but received a kernel event?\n");
                 return false;
             }
-            cpu_state_t &cpu = cpumap_[cpuidx];
+            cpu_state_t &cpu = cpumap_.at(cpuidx);
 
             uint64_t target_pc = memref.marker.marker_value;
             const char *debug_msg;
@@ -501,7 +501,7 @@ astf_writer_t::process_memref(const memref_t &memref)
                           " not mapped to a CPU, but received a kernel xfer event?\n");
                 return false;
             }
-            cpu_state_t &cpu = cpumap_[cpuidx];
+            cpu_state_t &cpu = cpumap_.at(cpuidx);
             if (knob_verbose_ > 0)
                 print_msg("TID ", tid, " Kernel xfer on CPU ", cpuidx, "\n");
 
@@ -540,7 +540,7 @@ astf_writer_t::process_memref(const memref_t &memref)
                       " not mapped to a CPU, but made a memory access?\n");
             return false;
         }
-        cpu_state_t &cpu = cpumap_[cpuidx];
+        cpu_state_t &cpu = cpumap_.at(cpuidx);
 
         if (!cpu.instr_valid) {
             print_msg("Error: TID ", tid, " on CPU ", cpuidx,
@@ -587,11 +587,11 @@ astf_writer_t::process_memref(const memref_t &memref)
         // different thread on a CPU without a preceding TRACE_MARKER_TYPE_CPU_ID marker.
         // Update the thread and CPU state here.
         ssize_t cpuidx = simulator_t::core_for_thread(tid);
-        cpu_state_t &cpu = cpumap_[cpuidx];
+        cpu_state_t &cpu = cpumap_.at(cpuidx);
         auto old_tid = cpu.tid;
 
         if (old_tid != 0) {
-            auto &old_thread_state = tidmap_[old_tid];
+            auto &old_thread_state = tidmap_.at(old_tid);
 
             if (knob_verbose_ > 0)
                 print_msg("TID ", old_tid, " replaced with ", tid, " on CPU ", cpuidx,
@@ -611,7 +611,7 @@ astf_writer_t::process_memref(const memref_t &memref)
     }
 
     if (cpuid != -1) {
-        cpu_state_t &cpu = cpumap_[cpuid];
+        cpu_state_t &cpu = cpumap_.at(cpuid);
         if (cpu.instr_valid) {
             // There was a pending instruction, send that one off.
             if (process_cpu(cpu, tid_entry, memref.instr.addr) == false)
@@ -1436,7 +1436,7 @@ astf_writer_t::close_traces(void)
 void
 astf_writer_t::print_instr(const ssize_t cpuid)
 {
-    cpu_state_t &cpu = cpumap_[cpuid];
+    cpu_state_t &cpu = cpumap_.at(cpuid);
     struct _memref_instr_t instr = cpu.instr_pending.instr;
 
     byte *pc = (byte *)instr.addr;
@@ -1449,7 +1449,6 @@ astf_writer_t::print_instr(const ssize_t cpuid)
     char buf[buf_size];
     if (disassemble_to_buffer(GLOBAL_DCONTEXT, instr_ptr, pc, true, true, buf, buf_size,
                               nullptr) == nullptr) {
-
         print_msg("Error: Failed to disassemble opcode: 0x", std::hex, std::setw(8),
                   std::setfill('0'), (uint32_t)*instr_ptr, "\n");
         return;
