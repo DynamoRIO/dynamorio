@@ -555,8 +555,14 @@ kernel_allocate_heap(size_t size)
 int
 kernel_get_cpu_id(void)
 {
-    KERNEL_ASSERT(!preemptible());
-    return smp_processor_id();
+    /* Check irqs_disabled() first so !preemptible() (and its preempt_count() call, which
+     * dereferences sp_el0 on AArch64) is skipped when IRQs are already masked.
+     */
+    KERNEL_ASSERT(irqs_disabled() || !preemptible());
+    /* Use the raw accessor to avoid calling preempt_count() (unsafe as noted above).
+     * The preceding KERNEL_ASSERT already checks non-preemptibility in debug builds.
+     */
+    return raw_smp_processor_id();
 }
 
 int
@@ -624,8 +630,14 @@ kernel_get_cpu_local_state_layout(size_t *size, size_t *alignment)
 void *
 kernel_get_cpu_local_state(void)
 {
-    KERNEL_ASSERT(!preemptible());
-    return this_cpu_ptr(&dr_cpu_local_storage)->data;
+    /* Check irqs_disabled() first so !preemptible() (and its preempt_count() call, which
+     * dereferences sp_el0 on AArch64) is skipped when IRQs are already masked.
+     */
+    KERNEL_ASSERT(irqs_disabled() || !preemptible());
+    /* Use the raw accessor to avoid calling preempt_count() (unsafe as noted above).
+     * The preceding KERNEL_ASSERT already checks non-preemptibility in debug builds.
+     */
+    return raw_cpu_ptr(&dr_cpu_local_storage)->data;
 }
 
 #ifdef CONFIG_X86
