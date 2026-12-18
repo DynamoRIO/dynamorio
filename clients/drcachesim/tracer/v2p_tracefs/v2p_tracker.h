@@ -172,7 +172,7 @@ private:
     v2p_tracefs_event_t out_buf_[OUT_BUF_CAP] = {};
     size_t out_buf_count_ = 0;
     bool write_failed_ = false;
-    uint64_t parse_error_counts_[TRACE_LINE_STATUS_COUNT] = { };
+    uint64_t parse_error_counts_[TRACE_LINE_STATUS_COUNT] = {};
     std::atomic<bool> running_ { false };
 
     // Tracks the current virtual-to-physical mapping (keyed by vaddr >> page_shift_).
