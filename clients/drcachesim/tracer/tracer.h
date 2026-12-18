@@ -90,6 +90,7 @@ struct per_thread_t {
     uint64 num_writeouts; /* Buffer writeout instances. */
     uint64 bytes_written;
     uint64 cur_window_instr_count;
+    bool cur_window_has_data;
     /* For offline traces */
     file_t file;
     size_t init_header_size;
