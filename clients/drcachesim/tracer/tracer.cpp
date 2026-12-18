@@ -2874,9 +2874,18 @@ drmemtrace_boundary_events(drmemtrace_started_tracing_func_t started_func,
 }
 
 drmemtrace_status_t
-drmemtrace_dump_module_info(char **buf_out, size_t *size_out, size_t *wrote_out)
+drmemtrace_dump_module_info(DR_PARAM_OUT char **buf_out, DR_PARAM_OUT size_t *size_out,
+                            DR_PARAM_OUT size_t *wrote_out)
 {
-    instru->dump_module_info(buf_out, size_out, wrote_out);
+    if (buf_out == nullptr || size_out == nullptr || wrote_out == nullptr)
+        return DRMEMTRACE_ERROR_INVALID_PARAMETER;
+    *buf_out = nullptr;
+    *size_out = 0;
+    *wrote_out = 0;
+    if (instru == nullptr)
+        return DRMEMTRACE_ERROR;
+    if (!instru->dump_module_info(buf_out, size_out, wrote_out))
+        return DRMEMTRACE_ERROR;
     return DRMEMTRACE_SUCCESS;
 }
 

@@ -290,7 +290,7 @@ public:
     virtual void
     bb_analysis_cleanup(void *drcontext, void *bb_field) = 0;
 
-    virtual void
+    virtual bool
     dump_module_info(char **buf_out, size_t *size_out, size_t *wrote_out) = 0;
 
     // Utilities.
@@ -419,7 +419,7 @@ public:
     void
     bb_analysis_cleanup(void *drcontext, void *bb_field) override;
 
-    void
+    bool
     dump_module_info(char **buf_out, size_t *size_out, size_t *wrote_out) override;
 
 private:
@@ -516,7 +516,7 @@ public:
     void
     bb_analysis_cleanup(void *drcontext, void *bb_field) override;
 
-    void
+    bool
     dump_module_info(char **buf_out, size_t *size_out, size_t *wrote_out) override;
 
     static bool
