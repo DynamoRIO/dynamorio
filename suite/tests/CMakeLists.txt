@@ -5103,6 +5103,11 @@ if (BUILD_CLIENTS)
       set(tool.drcacheoff.burst_replace_subdir "/trace/window.0001")
       torunonly_drcacheoff(burst_replace tool.drcacheoff.burst_replace "" "" "")
 
+      # Regression test for split-window end coinciding with thread exit (i#8369).
+      set(tool.drcacheoff.burst_window_exit_nodr ON)
+      torunonly_drcacheoff(burst_window_exit tool.drcacheoff.burst_windows ""
+        "@-tool@invariant_checker" "-exit_at_window_end")
+
       # This test has not been updated to write out encodings.bin and so it has
       # trouble with some vdso code in 32-bit. 32-bit is a low priority target
       # so we do not plan to address this and simply disable for 32-bit.
