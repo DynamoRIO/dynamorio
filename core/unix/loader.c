@@ -720,6 +720,9 @@ privload_redirect_setup(privmod_t *privmod)
  * remains at its compile-time default EXEC_PAGESIZE, which is 64 KB on AArch64 even on
  * 4 KB kernels (i#8377).  That breaks private-libc getpagesize(), sysconf(_SC_PAGESIZE),
  * __libc_early_init(), and libraries such as libunwind that rely on them.
+ * XXX i#7312: Refactoring how we load private libraries should eliminate this
+ * complexity along with other similar ones we deal with today (though perhaps adding
+ * its own downsides).
  */
 static void
 privload_init_dl_pagesize(os_privmod_data_t *libc_opd, byte *glro)
