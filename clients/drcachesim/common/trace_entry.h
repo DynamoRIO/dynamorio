@@ -1837,9 +1837,12 @@ constexpr int DEFAULT_SYSCALL_TRACE_TEMPLATE_SYSNUM = 0x0fffffff;
 enum v2p_tracefs_event_type_t : uint32_t {
     // Reserved so zero-initialized memory is never mistaken for a valid event.
     V2P_TRACEFS_EVENT_INVALID = 0,
-    // Maps one or more contiguous virtual pages (of size TRACE_MARKER_TYPE_PAGE_SIZE)
-    // to contiguous physical page frames.
+    // Maps one or more contiguous base-page leaf entries (of size
+    // TRACE_MARKER_TYPE_PAGE_SIZE) to contiguous physical page frames.
     V2P_TRACEFS_EVENT_MAP,
+    // Maps a single hardware PMD huge page (covering page_count contiguous base pages)
+    // to contiguous physical page frames.
+    V2P_TRACEFS_EVENT_MAP_HUGE,
     // Marks the clean end of the v2p log file.
     V2P_TRACEFS_EVENT_END,
 };
