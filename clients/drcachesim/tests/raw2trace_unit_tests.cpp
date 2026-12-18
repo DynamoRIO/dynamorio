@@ -6468,8 +6468,15 @@ test_v2p_tracefs_markers_for_page_size(void *drcontext, uint64_t page_size)
     const addr_t FAULT_ADDR = FAULT_VPAGE + FAULT_PAGE_OFFS;
     const addr_t STRADDLE_ADDR =
         static_cast<addr_t>(DATA_VPAGE + page_size - STRADDLE_TAIL_BYTES);
-    const addr_t FUTURE_VPAGE =
-        static_cast<addr_t>(2 * THP_BASE_VPAGE + FUTURE_PAGE_IDX * page_size);
+    // On 64-bit, give FUTURE_VPAGE top-byte tag bits matching OFFLINE_TYPE_TIMESTAMP
+    // (with 0xff in bits 48..55 as a valid tagged address) to test that raw
+    // timestamp lookahead does not mistake tagged addresses for timestamps.
+    const addr_t FUTURE_TAG =
+        IF_X64_ELSE((static_cast<addr_t>(OFFLINE_TYPE_TIMESTAMP) << 61) |
+                        (static_cast<addr_t>(0xff) << 48),
+                    0);
+    const addr_t FUTURE_VPAGE = static_cast<addr_t>(
+        FUTURE_TAG | (2 * THP_BASE_VPAGE + FUTURE_PAGE_IDX * page_size));
     const addr_t FUTURE_ADDR = FUTURE_VPAGE + FUTURE_PAGE_OFFS;
 
     constexpr uint64_t PFN_CODE_INIT = 0x100;
@@ -6575,8 +6582,9 @@ test_v2p_tracefs_markers_for_page_size(void *drcontext, uint64_t page_size)
     raw.push_back(make_block(offs_load, 1));
     raw.push_back(make_memref(STRADDLE_ADDR));
 
-    // Instr 8 (Chunk #3): unmapped FUTURE_ADDR lookahead stops at TIME_BUF3_CLOSE
-    // (< TIME_FUTURE_MAP), emits NOT_AVAILABLE, and caches the sentinel in v2p_.
+    // Instr 8 (Chunk #3): unmapped FUTURE_ADDR lookahead must skip the tagged
+    // FUTURE_ADDR memrefs on Instr 9 and 10, stop at TIME_BUF3_CLOSE
+    // (< TIME_FUTURE_MAP), emit NOT_AVAILABLE, and cache the sentinel in v2p_.
     raw.push_back(make_block(offs_load, 1));
     raw.push_back(make_memref(FUTURE_ADDR));
 

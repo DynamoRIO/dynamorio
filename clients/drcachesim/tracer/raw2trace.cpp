@@ -4190,18 +4190,6 @@ raw2trace_t::init_v2p_tracefs_injectors()
     }
 }
 
-// Returns true if entry is a genuine offline thread footer rather than a tagged
-// user memory address (e.g., AArch64 TBI, AMD UAI, or Intel LAM) whose top bits
-// happen to match OFFLINE_TYPE_EXTENDED / OFFLINE_EXT_TYPE_FOOTER. Genuine thread
-// footers always zero both payload fields (see offline_instru_t::append_thread_exit).
-static bool
-is_offline_thread_footer(const offline_entry_t &entry)
-{
-    return entry.extended.type == OFFLINE_TYPE_EXTENDED &&
-        entry.extended.ext == OFFLINE_EXT_TYPE_FOOTER && entry.extended.valueA == 0 &&
-        entry.extended.valueB == 0;
-}
-
 // Reads ahead on demand in tdata's raw offline stream up to the next
 // OFFLINE_TYPE_TIMESTAMP (typically the closing timestamp at the end of the current
 // buffer or an earlier syscall/signal timestamp, falling back to
@@ -4221,15 +4209,11 @@ raw2trace_t::peek_next_buffer_timestamp(raw2trace_thread_data_t *tdata)
             tdata->next_buffer_timestamp_us = e.timestamp.usec;
             return;
         }
-        if (is_offline_thread_footer(e)) {
-            tdata->next_buffer_timestamp_us = tdata->last_timestamp_;
-            return;
-        }
     }
 
-    // Otherwise read ahead up to the next raw timestamp (or thread footer/EOF).
-    // We buffer entries read here in tdata->pre_read so normal decoding still
-    // processes them in order.
+    // Otherwise read ahead up to the next raw timestamp (or EOF). We buffer
+    // entries read here in tdata->pre_read so normal decoding still processes
+    // them in order.
     const offline_entry_t saved_last = tdata->last_entry;
     const bool saved_is_split = tdata->last_entry_is_split;
     const offline_entry_t saved_split_first = tdata->last_split_first_entry;
@@ -4247,9 +4231,6 @@ raw2trace_t::peek_next_buffer_timestamp(raw2trace_thread_data_t *tdata)
         if (next->timestamp.type == OFFLINE_TYPE_TIMESTAMP &&
             IF_X64_ELSE(!could_entry_be_address(*next), true)) {
             found_timestamp = next->timestamp.usec;
-            break;
-        }
-        if (is_offline_thread_footer(*next)) {
             break;
         }
     }
