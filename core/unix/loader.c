@@ -749,10 +749,10 @@ privload_init_dl_pagesize(os_privmod_data_t *libc_opd, byte *glro)
         byte *pc = getpagesize_pc;
 #    ifdef ARM
         dr_isa_mode_t old_mode;
-        bool is_thumb = TESTANY(1, (ptr_uint_t)pc);
-        dr_set_isa_mode(GLOBAL_DCONTEXT, is_thumb ? DR_ISA_ARM_THUMB : DR_ISA_ARM_A32,
-                        &old_mode);
-        pc = (byte *)ALIGN_BACKWARD(pc, 2);
+        dr_isa_mode_t isa_mode =
+            TESTANY(1, (ptr_uint_t)pc) ? DR_ISA_ARM_THUMB : DR_ISA_ARM_A32;
+        dr_set_isa_mode(GLOBAL_DCONTEXT, isa_mode, &old_mode);
+        pc = PC_AS_LOAD_TGT(isa_mode, pc);
 #    endif
         const int MAX_INSTRS = 16;
         int last_disp = 0;
