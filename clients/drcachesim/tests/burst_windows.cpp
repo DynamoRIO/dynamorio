@@ -322,9 +322,83 @@ counter_thread_func(void *arg)
     return 0;
 }
 
+static void
+exit_window_start(int64 window_index, void *user_data)
+{
+    assert(user_data == MAGIC_VALUE);
+    assert(!in_window.load(std::memory_order_acquire));
+    assert(window_index == 0);
+    in_window.store(true, std::memory_order_release);
+    windows_started.fetch_add(1, std::memory_order_release);
+}
+
+static void
+exit_window_end(void *user_data)
+{
+    assert(user_data == MAGIC_VALUE);
+    assert(in_window.load(std::memory_order_acquire));
+    in_window.store(false, std::memory_order_release);
+    windows_ended.fetch_add(1, std::memory_order_release);
+}
+
+/* Regression test for i#8369: ensure that hitting -trace_for_instrs during the
+ * final buffer flush in exit_thread_io() does not emit a duplicate
+ * OFFLINE_EXT_TYPE_FOOTER in split-window mode.
+ */
+static int
+test_exit_at_window_end()
+{
+    // Use a large buffer (-main_buf_records 64K) and a small window limit
+    // (-trace_for_instrs 100) so do_some_work() exceeds the window limit without
+    // filling/flushing the buffer before dr_app_stop_and_cleanup() invokes
+    // exit_thread_io().
+    if (!my_setenv(
+            "DYNAMORIO_OPTIONS",
+            "-stderr_mask 0xc -client_lib ';;-offline -raw_compress none "
+            "-main_buf_records 64K -trace_for_instrs 100 "
+            "-retrace_every_instrs 100M -no_align_endpoints "
+            // Use a smaller -subdir_prefix to stay under the Windows max path limit.
+            "-subdir_prefix burst_window_exit'"))
+        std::cerr << "failed to set env var!\n";
+
+    drmemtrace_status_t res =
+        drmemtrace_boundary_events(exit_window_start, exit_window_end, MAGIC_VALUE);
+    assert(res == DRMEMTRACE_SUCCESS);
+
+    dr_app_setup();
+    assert(!dr_app_running_under_dynamorio());
+
+    dr_app_start();
+    assert(dr_app_running_under_dynamorio());
+
+    int work_res = do_some_work();
+    bool ended_before_detach = (windows_ended.load(std::memory_order_acquire) != 0);
+
+    dr_app_stop_and_cleanup();
+    assert(!dr_app_running_under_dynamorio());
+
+    assert(work_res > 0);
+    assert(!ended_before_detach);
+    assert(!in_window.load(std::memory_order_acquire));
+    assert(windows_started.load(std::memory_order_acquire) == 1);
+    assert(windows_ended.load(std::memory_order_acquire) == 1);
+
+    std::cerr << "all done\n";
+    return 0;
+}
+
 int
 test_main(int argc, const char *argv[])
 {
+    /*
+     * When passed "-exit_at_window_end", runs a separate regression test (i#8369) where
+     * a single-threaded burst hits -trace_for_instrs inside the final buffer flushed by
+     * exit_thread_io(), verifying that split-window mode emits only one thread-exit
+     * footer and that raw2trace + invariant_checker succeed.
+     */
+    if (argc > 1 && strcmp(argv[1], "-exit_at_window_end") == 0)
+        return test_exit_at_window_end();
+
     assert(in_window.is_lock_free());
     assert(expected_window.is_lock_free());
     assert(counter_should_run.is_lock_free());

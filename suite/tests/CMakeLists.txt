@@ -4449,7 +4449,9 @@ if (BUILD_CLIENTS)
     # set *before* invoking this macro.
     macro (torunonly_drcacheoff testname exetgt tracer_ops sim_atops app_args)
       set(testname_full "tool.drcacheoff.${testname}")
-      if (${testname_full}_nodr)
+      if (DEFINED ${testname_full}_dir_prefix)
+        set(dir_prefix "${${testname_full}_dir_prefix}")
+      elseif (${testname_full}_nodr)
         # Static apps do not receive our -subdir_prefix param, but they have unique
         # executable names so we're ok.
         set(dir_prefix "drmemtrace.${testname_full}")
@@ -5102,6 +5104,13 @@ if (BUILD_CLIENTS)
       set(tool.drcacheoff.burst_replace_nodr ON)
       set(tool.drcacheoff.burst_replace_subdir "/trace/window.0001")
       torunonly_drcacheoff(burst_replace tool.drcacheoff.burst_replace "" "" "")
+
+      # Regression test for split-window end coinciding with thread exit (i#8369).
+      set(tool.drcacheoff.burst_window_exit_nodr ON)
+      # The test uses a shorter prefix to avoid exceeding Windows MAX_PATH.
+      set(tool.drcacheoff.burst_window_exit_dir_prefix "burst_window_exit")
+      torunonly_drcacheoff(burst_window_exit tool.drcacheoff.burst_windows ""
+        "@-tool@invariant_checker" "-exit_at_window_end")
 
       # This test has not been updated to write out encodings.bin and so it has
       # trouble with some vdso code in 32-bit. 32-bit is a low priority target
