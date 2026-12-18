@@ -10683,6 +10683,201 @@ test_record_hardware_event_kernel_regions()
                                             test_util::mock_record_reader_t>();
 }
 
+static constexpr int FINALIZE_NUM_INSTRS = 6;
+
+// Returns a single-threaded input with interleaved instructions and reads.
+// Addresses differ per input so that a stale phys_rest cannot match by accident.
+static std::vector<trace_entry_t>
+make_finalize_test_input(memref_tid_t tid)
+{
+    const addr_t base = tid * 0x1000;
+    std::vector<trace_entry_t> refs = {
+        test_util::make_header(TRACE_ENTRY_VERSION),
+        test_util::make_thread(tid),
+        test_util::make_pid(1),
+        test_util::make_version(TRACE_ENTRY_VERSION),
+        test_util::make_timestamp(10),
+    };
+    for (int i = 0; i < FINALIZE_NUM_INSTRS; ++i) {
+        refs.push_back(test_util::make_instr(base + i * 4));
+        refs.push_back(test_util::make_memref(base + 0x800 + i * 8));
+    }
+    refs.push_back(test_util::make_exit(tid));
+    return refs;
+}
+
+// memref_t scheduler.
+// Fills in the physical address fields from finalize_record_for_output() and counts
+// its calls.
+// It pretends each access spans NUM_TRANSLATIONS pages.
+class test_finalize_scheduler_t : public scheduler_dynamic_tmpl_t<memref_t, reader_t> {
+public:
+    static constexpr uint32_t NUM_TRANSLATIONS = 3;
+    static constexpr addr_t PHYS_OFFSET = 0x10000;
+    int finalize_record_calls = 0;
+
+    explicit test_finalize_scheduler_t(int num_outputs)
+        : phys_rest_storage_(num_outputs)
+    {
+    }
+
+    // Checks the fields set by fill_phys().
+    static void
+    check_phys(addr_t addr, const memref_phys_t &phys0, uint32_t num_translations,
+               const memref_phys_t *phys_rest)
+    {
+        assert(phys0.addr == addr + PHYS_OFFSET);
+        assert(num_translations == NUM_TRANSLATIONS);
+        for (uint32_t i = 0; i < NUM_TRANSLATIONS - 1; ++i)
+            assert(phys_rest[i].addr == addr + (i + 2) * PHYS_OFFSET);
+    }
+
+protected:
+    void
+    finalize_record_for_output(scheduler_t::output_ordinal_t output,
+                               memref_t &record) override
+    {
+        ++finalize_record_calls;
+        if (type_is_instr(record.instr.type)) {
+            fill_phys(output, record.instr.addr, record.instr.phys0,
+                      record.instr.num_translations, record.instr.phys_rest);
+        } else if (record.data.type == TRACE_TYPE_READ) {
+            fill_phys(output, record.data.addr, record.data.phys0,
+                      record.data.num_translations, record.data.phys_rest);
+        }
+    }
+
+private:
+    // The translations after the first are kept in per-output storage, as phys_rest
+    // only needs to stay valid until the next record on the same output.
+    void
+    fill_phys(scheduler_t::output_ordinal_t output, addr_t addr, memref_phys_t &phys0,
+              uint32_t &num_translations, const memref_phys_t *&phys_rest)
+    {
+        phys0.addr = addr + PHYS_OFFSET;
+        num_translations = NUM_TRANSLATIONS;
+        std::vector<memref_phys_t> &rest = phys_rest_storage_[output];
+        rest.resize(NUM_TRANSLATIONS - 1);
+        for (uint32_t i = 0; i < NUM_TRANSLATIONS - 1; ++i)
+            rest[i].addr = addr + (i + 2) * PHYS_OFFSET;
+        phys_rest = rest.data();
+    }
+
+    std::vector<std::vector<memref_phys_t>> phys_rest_storage_;
+};
+
+// trace_entry_t scheduler.
+// Only counts the finalize_record_for_output() calls, to ensure it builds and runs
+// for trace_entry_t.
+class test_finalize_record_scheduler_t
+    : public scheduler_dynamic_tmpl_t<trace_entry_t, record_reader_t> {
+public:
+    int finalize_record_calls = 0;
+
+protected:
+    void
+    finalize_record_for_output(record_scheduler_t::output_ordinal_t output,
+                               trace_entry_t &record) override
+    {
+        ++finalize_record_calls;
+    }
+};
+
+static void
+test_finalize_record_for_output()
+{
+    std::cerr << "\n----------------\nTesting finalize_record_for_output\n";
+    // Testing memref_t scheduler.
+    {
+        // Create two threads inputs.
+        std::vector<scheduler_t::input_workload_t> sched_inputs;
+        for (memref_tid_t tid : { 100, 101 }) {
+            std::vector<scheduler_t::input_reader_t> readers;
+            readers.emplace_back(
+                std::unique_ptr<test_util::mock_reader_t>(
+                    new test_util::mock_reader_t(make_finalize_test_input(tid))),
+                std::unique_ptr<test_util::mock_reader_t>(new test_util::mock_reader_t()),
+                tid);
+            sched_inputs.emplace_back(std::move(readers));
+        }
+        scheduler_t::scheduler_options_t sched_ops(scheduler_t::MAP_TO_ANY_OUTPUT,
+                                                   scheduler_t::DEPENDENCY_IGNORE,
+                                                   scheduler_t::SCHEDULER_DEFAULTS,
+                                                   /*verbosity=*/1);
+        // A short quantum forces input switches. Each switch queues the record that
+        // triggered it, which must still reach finalize_record_for_output() exactly
+        // once.
+        sched_ops.quantum_duration_instrs = 2;
+        static constexpr int NUM_OUTPUTS = 1;
+        test_finalize_scheduler_t scheduler(NUM_OUTPUTS);
+        if (scheduler.init(sched_inputs, NUM_OUTPUTS, std::move(sched_ops)) !=
+            scheduler_t::STATUS_SUCCESS)
+            assert(false);
+        scheduler_t::stream_t *stream = scheduler.get_stream(0);
+        int records = 0;
+        int instrs = 0;
+        int reads = 0;
+        memref_t memref;
+        for (scheduler_t::stream_status_t status = stream->next_record(memref);
+             status != scheduler_t::STATUS_EOF; status = stream->next_record(memref)) {
+            assert(status == scheduler_t::STATUS_OK);
+            ++records;
+            // Every record, including those that waited in an input's queue, must
+            // carry its own translations, with phys_rest still valid.
+            if (type_is_instr(memref.instr.type)) {
+                test_finalize_scheduler_t::check_phys(
+                    memref.instr.addr, memref.instr.phys0, memref.instr.num_translations,
+                    memref.instr.phys_rest);
+                ++instrs;
+            } else if (memref.data.type == TRACE_TYPE_READ) {
+                test_finalize_scheduler_t::check_phys(memref.data.addr, memref.data.phys0,
+                                                      memref.data.num_translations,
+                                                      memref.data.phys_rest);
+                ++reads;
+            }
+        }
+        // Two inputs.
+        assert(instrs == 2 * FINALIZE_NUM_INSTRS);
+        assert(reads == 2 * FINALIZE_NUM_INSTRS);
+        // Exactly one call per returned record: an extra call on a queued record
+        // would make this larger.
+        assert(scheduler.finalize_record_calls == records);
+        assert(stream->get_schedule_statistic(
+                   memtrace_stream_t::SCHED_STAT_SWITCH_INPUT_TO_INPUT) > 0);
+    }
+    // Testing trace_entry_t scheduler.
+    {
+        static constexpr memref_tid_t TID = 100;
+        std::vector<record_scheduler_t::input_reader_t> readers;
+        readers.emplace_back(
+            std::unique_ptr<test_util::mock_record_reader_t>(
+                new test_util::mock_record_reader_t(make_finalize_test_input(TID))),
+            std::unique_ptr<test_util::mock_record_reader_t>(
+                new test_util::mock_record_reader_t()),
+            TID);
+        std::vector<record_scheduler_t::input_workload_t> sched_inputs;
+        sched_inputs.emplace_back(std::move(readers));
+        record_scheduler_t::scheduler_options_t sched_ops(
+            record_scheduler_t::MAP_TO_ANY_OUTPUT, record_scheduler_t::DEPENDENCY_IGNORE,
+            record_scheduler_t::SCHEDULER_DEFAULTS, /*verbosity=*/1);
+        test_finalize_record_scheduler_t scheduler;
+        if (scheduler.init(sched_inputs, /*output_count=*/1, std::move(sched_ops)) !=
+            record_scheduler_t::STATUS_SUCCESS)
+            assert(false);
+        record_scheduler_t::stream_t *stream = scheduler.get_stream(0);
+        int records = 0;
+        trace_entry_t record;
+        for (record_scheduler_t::stream_status_t status = stream->next_record(record);
+             status != record_scheduler_t::STATUS_EOF;
+             status = stream->next_record(record)) {
+            assert(status == record_scheduler_t::STATUS_OK);
+            ++records;
+        }
+        assert(records > 0);
+        assert(scheduler.finalize_record_calls == records);
+    }
+}
+
 int
 test_main(int argc, const char *argv[])
 {
@@ -10742,6 +10937,7 @@ test_main(int argc, const char *argv[])
     test_noise_generator();
     test_random_layout();
     test_canonicalize();
+    test_finalize_record_for_output();
 
     dr_standalone_exit();
     return 0;

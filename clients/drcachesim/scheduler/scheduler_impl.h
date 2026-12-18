@@ -711,6 +711,18 @@ protected:
         return sched_type_t::STATUS_OK;
     }
 
+    // Called on each record right before next_record() returns it to the user, after
+    // the scheduler's own adjustments in update_next_record(). This lets subclasses fill
+    // in record fields from information only they have. Overrides should be idempotent,
+    // as the same record can be returned again (e.g., after unread_last_record()). Calls
+    // for different outputs may be concurrent, and any pointer stored in the record must
+    // remain valid until the next record is returned on that output. The default
+    // implementation does nothing.
+    virtual void
+    finalize_record_for_output(output_ordinal_t output, RecordType &record)
+    {
+    }
+
     ///
     ///////////////////////////////////////////////////////////////////////////
 
