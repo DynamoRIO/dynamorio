@@ -10690,7 +10690,7 @@ static constexpr int FINALIZE_NUM_INSTRS = 6;
 static std::vector<trace_entry_t>
 make_finalize_test_input(memref_tid_t tid)
 {
-    const addr_t base = tid * 0x1000;
+    const addr_t base = static_cast<addr_t>(tid) * 0x1000;
     std::vector<trace_entry_t> refs = {
         test_util::make_header(TRACE_ENTRY_VERSION),
         test_util::make_thread(tid),
