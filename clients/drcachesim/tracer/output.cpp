@@ -1428,6 +1428,7 @@ process_and_output_buffer(void *drcontext, bool skip_size_cap, bool at_thread_ex
                 maybe_increment_irregular_window_index();
 
                 if (op_offline.get_value() && op_split_windows.get_value() &&
+                    // For thread exit we add a footer in exit_thread_io().
                     !at_thread_exit) {
                     size_t add =
                         instru->append_thread_exit(buf_ptr, dr_get_thread_id(drcontext));

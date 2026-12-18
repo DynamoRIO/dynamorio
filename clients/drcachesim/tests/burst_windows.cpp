@@ -53,11 +53,6 @@
  * path matches the current window, and drmemtrace_get_bytes_written() keeps
  * increasing. window_end() also sleeps to make sure the next window_start() waits
  * for it to finish.
- *
- * When passed "-exit_at_window_end", runs a separate regression test (i#8369) where
- * a single-threaded burst hits -trace_for_instrs inside the final buffer flushed by
- * exit_thread_io(), verifying that split-window mode emits only one thread-exit
- * footer and that raw2trace + invariant_checker succeed.
  */
 
 #include "test_helpers.h"
@@ -395,6 +390,12 @@ test_exit_at_window_end()
 int
 test_main(int argc, const char *argv[])
 {
+    /*
+     * When passed "-exit_at_window_end", runs a separate regression test (i#8369) where
+     * a single-threaded burst hits -trace_for_instrs inside the final buffer flushed by
+     * exit_thread_io(), verifying that split-window mode emits only one thread-exit
+     * footer and that raw2trace + invariant_checker succeed.
+     */
     if (argc > 1 && strcmp(argv[1], "-exit_at_window_end") == 0)
         return test_exit_at_window_end();
 
