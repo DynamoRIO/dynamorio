@@ -357,11 +357,13 @@ test_exit_at_window_end()
     // (-trace_for_instrs 100) so do_some_work() exceeds the window limit without
     // filling/flushing the buffer before dr_app_stop_and_cleanup() invokes
     // exit_thread_io().
-    if (!my_setenv("DYNAMORIO_OPTIONS",
-                   "-stderr_mask 0xc -client_lib ';;-offline -raw_compress none "
-                   "-main_buf_records 64K -trace_for_instrs 100 "
-                   "-retrace_every_instrs 100M -no_align_endpoints "
-                   "-subdir_prefix drmemtrace.tool.drcacheoff.burst_window_exit'"))
+    if (!my_setenv(
+            "DYNAMORIO_OPTIONS",
+            "-stderr_mask 0xc -client_lib ';;-offline -raw_compress none "
+            "-main_buf_records 64K -trace_for_instrs 100 "
+            "-retrace_every_instrs 100M -no_align_endpoints "
+            // Use a smaller -subdir_prefix to stay under the Windows max path limit.
+            "-subdir_prefix burst_window_exit'"))
         std::cerr << "failed to set env var!\n";
 
     drmemtrace_status_t res =
