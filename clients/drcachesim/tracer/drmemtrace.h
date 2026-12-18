@@ -285,9 +285,13 @@ DR_EXPORT
  * just-completed window (likely from a #drmemtrace_ended_tracing_func_t callback)
  * without waiting for the end of tracing to access the final whole-run module data
  * file.
+ * Only supported in offline mode while the tracer is initialized.
+ * Returns DRMEMTRACE_ERROR_INVALID_PARAMETER if any output parameter is null, or
+ * DRMEMTRACE_ERROR on failure.
  */
 drmemtrace_status_t
-drmemtrace_dump_module_info(char **buf_out, size_t *size_out, size_t *wrote_out);
+drmemtrace_dump_module_info(DR_PARAM_OUT char **buf_out, DR_PARAM_OUT size_t *size_out,
+                            DR_PARAM_OUT size_t *wrote_out);
 
 /**
  * Structure holding all the file replacement operations for passing to

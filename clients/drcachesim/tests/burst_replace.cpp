@@ -211,9 +211,15 @@ window_end(void *user_data)
     assert(mem_res == DRMEMTRACE_SUCCESS);
     dr_fprintf(STDERR, "%s for path %s\n", __FUNCTION__, raw_dir);
 
-    // Test a mid-run module info dump.
+    // Test a mid-run module info dump (and invalid parameter handling).
     char *buf = nullptr;
     size_t size = 0, wrote = 0;
+    mem_res = drmemtrace_dump_module_info(nullptr, &size, &wrote);
+    assert(mem_res == DRMEMTRACE_ERROR_INVALID_PARAMETER);
+    mem_res = drmemtrace_dump_module_info(&buf, nullptr, &wrote);
+    assert(mem_res == DRMEMTRACE_ERROR_INVALID_PARAMETER);
+    mem_res = drmemtrace_dump_module_info(&buf, &size, nullptr);
+    assert(mem_res == DRMEMTRACE_ERROR_INVALID_PARAMETER);
     mem_res = drmemtrace_dump_module_info(&buf, &size, &wrote);
     assert(mem_res == DRMEMTRACE_SUCCESS);
     assert(buf != nullptr);
@@ -319,6 +325,19 @@ test_main(int argc, const char *argv[])
     // Test window bound events.
     res = drmemtrace_boundary_events(window_start, window_end, MAGIC_VALUE);
     assert(res == DRMEMTRACE_SUCCESS);
+    // Test drmemtrace_dump_module_info() error handling before DR initialization.
+    char *mod_buf = reinterpret_cast<char *>(MAGIC_VALUE);
+    size_t mod_size = 1, mod_wrote = 1;
+    res = drmemtrace_dump_module_info(nullptr, &mod_size, &mod_wrote);
+    assert(res == DRMEMTRACE_ERROR_INVALID_PARAMETER);
+    res = drmemtrace_dump_module_info(&mod_buf, nullptr, &mod_wrote);
+    assert(res == DRMEMTRACE_ERROR_INVALID_PARAMETER);
+    res = drmemtrace_dump_module_info(&mod_buf, &mod_size, nullptr);
+    assert(res == DRMEMTRACE_ERROR_INVALID_PARAMETER);
+    res = drmemtrace_dump_module_info(&mod_buf, &mod_size, &mod_wrote);
+    assert(res == DRMEMTRACE_ERROR);
+    assert(mod_buf == nullptr && mod_size == 0 && mod_wrote == 0);
+
     std::cerr << "pre-DR init\n";
     dr_app_setup();
     assert(!dr_app_running_under_dynamorio());
@@ -337,6 +356,13 @@ test_main(int argc, const char *argv[])
         if (i == iter_stop) {
             std::cerr << "pre-DR detach\n";
             dr_app_stop_and_cleanup();
+            // Test drmemtrace_dump_module_info() after DR exit.
+            mod_buf = reinterpret_cast<char *>(MAGIC_VALUE);
+            mod_size = 1;
+            mod_wrote = 1;
+            res = drmemtrace_dump_module_info(&mod_buf, &mod_size, &mod_wrote);
+            assert(res == DRMEMTRACE_ERROR);
+            assert(mod_buf == nullptr && mod_size == 0 && mod_wrote == 0);
         }
     }
 
