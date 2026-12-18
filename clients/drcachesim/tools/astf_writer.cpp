@@ -886,10 +886,14 @@ astf_writer_t::write_context(const cpu_state_t &cpu,
     record.context.tid = cpu.tid;
     record.context.pid = cpu.pid;
 
-    // evl uses the same format as ZCR_Elx.LEN where
-    // (LEN + 1) * 16 = vl_bytes
-    assert(tid_entry.vl_bytes != 0);
-    record.context.evl = (tid_entry.vl_bytes / 16) - 1;
+    if (tid_entry.vl_bytes > 0) {
+        // evl uses the same format as ZCR_Elx.LEN where
+        // (LEN + 1) * 16 = vl_bytes
+        record.context.evl = (tid_entry.vl_bytes / 16) - 1;
+    } else {
+        // No SVE/SSVE support. evl must be set to 0.
+        record.context.evl = 0;
+    }
 
     CHECK_ASTF_ERRNO(cpu.trace->write(&record, 1));
 }
