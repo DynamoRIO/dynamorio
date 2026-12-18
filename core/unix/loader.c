@@ -59,6 +59,7 @@
 #ifdef LINUX
 #    include <sys/prctl.h> /* PR_SET_NAME */
 #endif
+#include <errno.h>
 #include <stdlib.h> /* getenv */
 #include <dlfcn.h>  /* dlopen/dlsym */
 #include <unistd.h> /* __environ */
@@ -147,6 +148,15 @@ stdfile_t **privmod_stdin;
 #define LIBC_STDERR_NAME "stderr"
 #define LIBC_STDIN_NAME "stdin"
 #define LIBC_EARLY_INIT_NAME "__libc_early_init"
+#ifdef LINUX
+typedef int *(*errno_loc_t)(void);
+static errno_loc_t privmod_errno_location;
+#    ifdef ANDROID
+#        define LIBC_ERRNO_LOCATION_NAME "__errno"
+#    else
+#        define LIBC_ERRNO_LOCATION_NAME "__errno_location"
+#    endif
+#endif
 
 /* We save the original sp from the kernel, for use by TLS setup on Android */
 void *kernel_init_sp;
@@ -338,6 +348,7 @@ os_loader_exit(void)
      * re-attaching and os_loader_init_epilogue().
      */
     printed_gdb_commands = false;
+    privmod_errno_location = NULL;
 #endif
 }
 
@@ -414,6 +425,18 @@ privload_unmap_file(privmod_t *privmod)
     /* unmap segments */
     IF_DEBUG(size_t size_unmapped = 0);
     for (i = 0; i < opd->os_data.num_segments; i++) {
+#ifdef LINUX
+        if (privmod_errno_location != NULL &&
+            (app_pc)privmod_errno_location >= opd->os_data.segments[i].start &&
+            (app_pc)privmod_errno_location < opd->os_data.segments[i].end) {
+            bool prot = DATASEC_PROTECTED(DATASEC_RARELY_PROT);
+            if (prot)
+                SELF_UNPROTECT_DATASEC(DATASEC_RARELY_PROT);
+            privmod_errno_location = NULL;
+            if (prot)
+                SELF_PROTECT_DATASEC(DATASEC_RARELY_PROT);
+        }
+#endif
         d_r_unmap_file(opd->os_data.segments[i].start,
                        opd->os_data.segments[i].end - opd->os_data.segments[i].start);
         DODEBUG({
@@ -730,9 +753,13 @@ privload_os_finalize(privmod_t *privmod)
         privmod_ld_linux = privmod;
         return;
     }
-    if (strstr(privmod->name, "libc.so") != privmod->name)
+    if (strstr(privmod->name, "libc.so") != privmod->name &&
+        strstr(privmod->name, "libc.musl-") != privmod->name)
         return;
     os_privmod_data_t *opd = (os_privmod_data_t *)privmod->os_privmod_data;
+    bool prot = DATASEC_PROTECTED(DATASEC_RARELY_PROT);
+    if (prot)
+        SELF_UNPROTECT_DATASEC(DATASEC_RARELY_PROT);
     /* Special handling for standard I/O file descriptors. */
     privmod_stdout = (FILE **)get_proc_address_from_os_data(
         &opd->os_data, opd->load_delta, LIBC_STDOUT_NAME, NULL);
@@ -740,6 +767,12 @@ privload_os_finalize(privmod_t *privmod)
                                                            LIBC_STDIN_NAME, NULL);
     privmod_stderr = (FILE **)get_proc_address_from_os_data(
         &opd->os_data, opd->load_delta, LIBC_STDERR_NAME, NULL);
+    privmod_errno_location = (errno_loc_t)get_proc_address_from_os_data(
+        &opd->os_data, opd->load_delta, LIBC_ERRNO_LOCATION_NAME, NULL);
+    if (prot)
+        SELF_PROTECT_DATASEC(DATASEC_RARELY_PROT);
+    LOG(GLOBAL, LOG_LOADER, 2, "%s: private libc %s @ " PFX "\n", __FUNCTION__,
+        LIBC_ERRNO_LOCATION_NAME, (app_pc)privmod_errno_location);
     /* i#5133: glibc 2.32+ has ld.so call a hardcoded initializer before calling the
      * regular ELF constructors.
      */
@@ -1503,6 +1536,23 @@ privload_fill_os_module_info(app_pc base, DR_PARAM_OUT app_pc *out_base /* relat
  * Function Redirection
  */
 
+void
+privload_set_errno(int err)
+{
+#ifdef LINUX
+    errno_loc_t errno_loc = privmod_errno_location;
+    if (errno_loc != NULL) {
+        int *loc = (*errno_loc)();
+        if (loc != NULL)
+            *loc = err;
+        return;
+    }
+#endif
+#if defined(STATIC_LIBRARY) || defined(STANDALONE_UNIT_TEST)
+    errno = err;
+#endif
+}
+
 static void *
 redirect_dlsym(void *handle, const char *symbol);
 
@@ -1520,12 +1570,15 @@ static unsigned long
 redirect_getauxval(unsigned long type)
 {
     ELF_AUXV_TYPE *auxv = auxv_base;
-    if (auxv == NULL)
+    if (auxv == NULL) {
+        privload_set_errno(ENOENT);
         return 0;
+    }
     for (; auxv->a_type != AT_NULL; auxv++) {
         if (auxv->a_type == type)
             return auxv->a_un.a_val;
     }
+    privload_set_errno(ENOENT);
     return 0;
 }
 
@@ -1679,8 +1732,8 @@ static const redirect_import_t redirect_imports[] = {
     /* These libc routines can call pthread functions and cause hangs (i#4928) so
      * we use our syscall wrappers instead.
      */
-    { "read", (app_pc)os_read },
-    { "write", (app_pc)os_write },
+    { "read", (app_pc)redirect_read },
+    { "write", (app_pc)redirect_write },
 #if defined(LINUX) && !defined(ANDROID)
     { "__tls_get_addr", (app_pc)redirect___tls_get_addr },
     { "___tls_get_addr", (app_pc)redirect____tls_get_addr },

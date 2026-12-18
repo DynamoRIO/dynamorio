@@ -36,6 +36,7 @@
 #include "dr_api.h"
 #include "client_tools.h"
 #ifdef LINUX
+#    include <errno.h>
 #    include <sys/personality.h>
 #    include <sys/mman.h>
 #endif
@@ -602,6 +603,24 @@ alignment_test(void)
     p = aligned_alloc(128, 987);
     ASSERT(ALIGNED(p, 128));
     free(p);
+#    ifdef LINUX
+    /* Test that redirected alloc failures set errno (i#8300). */
+    volatile size_t bad_align = 3;
+    errno = 0;
+    p = aligned_alloc(bad_align, 8);
+    ASSERT(p == NULL);
+    ASSERT(errno == EINVAL);
+    bad_align = 0;
+    errno = 0;
+    p = aligned_alloc(bad_align, 8);
+    ASSERT(p == NULL);
+    ASSERT(errno == EINVAL);
+    volatile size_t huge_nmemb = (size_t)-1;
+    errno = 0;
+    p = calloc(huge_nmemb, 2);
+    ASSERT(p == NULL);
+    ASSERT(errno == ENOMEM);
+#    endif
 #endif
 
     dr_fprintf(STDERR, "success\n");

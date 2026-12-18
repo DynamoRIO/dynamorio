@@ -599,6 +599,11 @@ bool
 privload_attach_parent_console(app_pc app_kernel32);
 #endif
 
+#if defined(UNIX) && !defined(LINUX_KERNEL)
+void
+privload_set_errno(int err);
+#endif
+
 /* Redirected functions for loaded module,
  * they are also used by __wrap_* functions in instrument.c
  */
