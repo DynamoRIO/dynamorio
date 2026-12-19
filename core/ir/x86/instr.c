@@ -796,21 +796,20 @@ instr_is_wow64_syscall(instr_t *instr)
         return false;
     CLIENT_ASSERT(get_syscall_method() == SYSCALL_METHOD_WOW64,
                   "wow64 system call inconsistency");
-    if (get_os_version() < WINDOWS_VERSION_10) {
-        opnd_t tgt;
-        if (instr_get_opcode(instr) != OP_call_ind)
-            return false;
-        tgt = instr_get_target(instr);
-        return (opnd_is_far_base_disp(tgt) && opnd_get_segment(tgt) == SEG_FS &&
-                opnd_get_base(tgt) == REG_NULL && opnd_get_index(tgt) == REG_NULL &&
-                opnd_get_disp(tgt) == WOW64_TIB_OFFSET);
-    } else {
+    if (instr_get_opcode(instr) != OP_call_ind)
+        return false;
+    opnd_t tgt = instr_get_target(instr);
+    /* Private wrappers can still call through the TEB on Windows 10 and later. */
+    if (opnd_is_far_base_disp(tgt)) {
+        return opnd_get_segment(tgt) == SEG_FS && opnd_get_base(tgt) == REG_NULL &&
+            opnd_get_index(tgt) == REG_NULL && opnd_get_disp(tgt) == WOW64_TIB_OFFSET &&
+            opnd_size_in_bytes(opnd_get_size(tgt)) == 4;
+    } else if (get_os_version() >= WINDOWS_VERSION_10) {
         /* It's much simpler to have a syscall gateway instruction where
          * does_syscall_ret_to_callsite() is true: so we require that the
          * instr passed here has its translation set.  This also gets the
          * syscall # into the same bb to help static analysis.
          */
-        opnd_t tgt;
         app_pc xl8;
         uint imm;
         byte opbyte;
@@ -845,9 +844,6 @@ instr_is_wow64_syscall(instr_t *instr)
         };
         byte tgt_code[sizeof(WOW64_SYSSVC)];
 #        endif
-        if (instr_get_opcode(instr) != OP_call_ind)
-            return false;
-        tgt = instr_get_target(instr);
         if (!opnd_is_reg(tgt) || opnd_get_reg(tgt) != DR_REG_EDX)
             return false;
         xl8 = get_app_instr_xl8(instr);
@@ -877,6 +873,7 @@ instr_is_wow64_syscall(instr_t *instr)
         } else
             return false;
     }
+    return false;
 #    endif /* STANDALONE_DECODER */
 }
 #endif
