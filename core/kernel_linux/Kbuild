@@ -88,7 +88,9 @@ dr_flags := \
 # stack switches, and trampolines that do not adhere to kernel objtool/SLS conventions.
 OBJECT_FILES_NON_STANDARD := y
 
-ccflags-y += $(dr_flags) -Wframe-larger-than=4096
+# Disable stack protector: on arm64, CONFIG_STACKPROTECTOR_PER_TASK reads sp_el0, which is
+# not safe at EL0<->EL1 boundaries. This also matches the behavior of user-space DR.
+ccflags-y += $(dr_flags) -Wframe-larger-than=4096 -fno-stack-protector
 ifeq ($(dr_arch),x86)
 # Disable compiler-generated return thunks (__x86_return_thunk) since objtool
 # is disabled for the module and won't generate the .return_sites section needed

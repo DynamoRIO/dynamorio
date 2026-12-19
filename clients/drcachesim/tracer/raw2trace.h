@@ -1151,12 +1151,12 @@ private:
     void
     peek_next_buffer_timestamp(raw2trace_thread_data_t *tdata);
 
-    // Returns the first trace timestamp in [start, end), or reads ahead in
-    // tdata's raw stream via peek_next_buffer_timestamp() when none is already
-    // buffered in [start, end).
+    // Returns the first trace timestamp in [start, end), or tdata->last_timestamp_ if
+    // raw2trace already advanced past cur_timestamp_us ahead of output order, or reads
+    // ahead in tdata's raw stream via peek_next_buffer_timestamp().
     uint64_t
     get_next_buffer_timestamp(raw2trace_thread_data_t *tdata, const trace_entry_t *start,
-                              const trace_entry_t *end);
+                              const trace_entry_t *end, uint64_t cur_timestamp_us);
 
     // Writes encoding entries for pc..pc+instr_length to buf.
     bool

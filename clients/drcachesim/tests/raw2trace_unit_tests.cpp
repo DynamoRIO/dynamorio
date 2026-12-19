@@ -6468,8 +6468,15 @@ test_v2p_tracefs_markers_for_page_size(void *drcontext, uint64_t page_size)
     const addr_t FAULT_ADDR = FAULT_VPAGE + FAULT_PAGE_OFFS;
     const addr_t STRADDLE_ADDR =
         static_cast<addr_t>(DATA_VPAGE + page_size - STRADDLE_TAIL_BYTES);
-    const addr_t FUTURE_VPAGE =
-        static_cast<addr_t>(2 * THP_BASE_VPAGE + FUTURE_PAGE_IDX * page_size);
+    // On 64-bit, give FUTURE_VPAGE top-byte tag bits matching OFFLINE_TYPE_TIMESTAMP
+    // (with 0xff in bits 48..55 as a valid tagged address) to test that raw
+    // timestamp lookahead does not mistake tagged addresses for timestamps.
+    const addr_t FUTURE_TAG =
+        IF_X64_ELSE((static_cast<addr_t>(OFFLINE_TYPE_TIMESTAMP) << 61) |
+                        (static_cast<addr_t>(0xff) << 48),
+                    0);
+    const addr_t FUTURE_VPAGE = static_cast<addr_t>(
+        FUTURE_TAG | (2 * THP_BASE_VPAGE + FUTURE_PAGE_IDX * page_size));
     const addr_t FUTURE_ADDR = FUTURE_VPAGE + FUTURE_PAGE_OFFS;
 
     constexpr uint64_t PFN_CODE_INIT = 0x100;
@@ -6479,17 +6486,20 @@ test_v2p_tracefs_markers_for_page_size(void *drcontext, uint64_t page_size)
     const uint64_t PFN_THP_BASE = THP_PAGES;
     const uint64_t PFN_FUTURE = 2 * THP_PAGES + 0x100;
 
+    // Use a FILETIME-scale base matching real traces on 64-bit so
+    // could_entry_be_address() distinguishes these timestamps from tagged addresses.
+    constexpr uint64_t TIME_BASE = IF_X64_ELSE(0x0013000000000000, 0x13000000);
     constexpr uint64_t TIME_SNAPSHOT = 0;
-    constexpr uint64_t TIME_BUF1_OPEN = 100;
-    constexpr uint64_t TIME_COW_MID_BUF1 = 140;
-    constexpr uint64_t TIME_FAULT_MID_BUF1 = 160;
-    constexpr uint64_t TIME_BUF1_CLOSE = 200;
-    constexpr uint64_t TIME_BUF2_OPEN = 300;
-    constexpr uint64_t TIME_THP_MID_BUF2 = 350;
-    constexpr uint64_t TIME_BUF2_CLOSE = 400;
-    constexpr uint64_t TIME_BUF3_OPEN = 400;
-    constexpr uint64_t TIME_BUF3_CLOSE = 500;
-    constexpr uint64_t TIME_FUTURE_MAP = 700;
+    constexpr uint64_t TIME_BUF1_OPEN = TIME_BASE + 100;
+    constexpr uint64_t TIME_COW_MID_BUF1 = TIME_BASE + 140;
+    constexpr uint64_t TIME_FAULT_MID_BUF1 = TIME_BASE + 160;
+    constexpr uint64_t TIME_BUF1_CLOSE = TIME_BASE + 200;
+    constexpr uint64_t TIME_BUF2_OPEN = TIME_BASE + 300;
+    constexpr uint64_t TIME_THP_MID_BUF2 = TIME_BASE + 350;
+    constexpr uint64_t TIME_BUF2_CLOSE = TIME_BASE + 400;
+    constexpr uint64_t TIME_BUF3_OPEN = TIME_BASE + 400;
+    constexpr uint64_t TIME_BUF3_CLOSE = TIME_BASE + 500;
+    constexpr uint64_t TIME_FUTURE_MAP = TIME_BASE + 700;
 
     std::ostringstream v2p_out(std::ios::binary);
 
@@ -6509,7 +6519,8 @@ test_v2p_tracefs_markers_for_page_size(void *drcontext, uint64_t page_size)
 
     // Mid-Buffer-2 background THP collapse remapping both CODE_VPAGE and DATA_VPAGE.
     write_v2p_tracefs_event(v2p_out, TIME_THP_MID_BUF2, THP_BASE_VPAGE,
-                            PFN_THP_BASE * page_size, THP_PAGES, V2P_TRACEFS_EVENT_MAP);
+                            PFN_THP_BASE * page_size, THP_PAGES,
+                            V2P_TRACEFS_EVENT_MAP_HUGE);
 
     // Future mapping after Buffer 3 closes (must not be applied during Buffer 3).
     write_v2p_tracefs_event(v2p_out, TIME_FUTURE_MAP, FUTURE_VPAGE,
@@ -6572,8 +6583,9 @@ test_v2p_tracefs_markers_for_page_size(void *drcontext, uint64_t page_size)
     raw.push_back(make_block(offs_load, 1));
     raw.push_back(make_memref(STRADDLE_ADDR));
 
-    // Instr 8 (Chunk #3): unmapped FUTURE_ADDR lookahead stops at TIME_BUF3_CLOSE
-    // (< TIME_FUTURE_MAP), emits NOT_AVAILABLE, and caches the sentinel in v2p_.
+    // Instr 8 (Chunk #3): unmapped FUTURE_ADDR lookahead must skip the tagged
+    // FUTURE_ADDR memrefs on Instr 9 and 10, stop at TIME_BUF3_CLOSE
+    // (< TIME_FUTURE_MAP), emit NOT_AVAILABLE, and cache the sentinel in v2p_.
     raw.push_back(make_block(offs_load, 1));
     raw.push_back(make_memref(FUTURE_ADDR));
 
