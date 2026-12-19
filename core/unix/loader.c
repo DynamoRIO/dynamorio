@@ -714,6 +714,133 @@ privload_redirect_setup(privmod_t *privmod)
     /* do nothing, the redirection is done when relocating */
 }
 
+#ifdef LINUX
+/* Initialize _rtld_global_ro._dl_pagesize in the private ld.so to the actual host
+ * PAGE_SIZE.  Since we do not run ld.so's startup code to parse AT_PAGESZ, _dl_pagesize
+ * remains at its compile-time default EXEC_PAGESIZE, which is 64 KB on AArch64 even on
+ * 4 KB kernels (i#8377).  That breaks private-libc getpagesize(), sysconf(_SC_PAGESIZE),
+ * __libc_early_init(), and libraries such as libunwind that rely on them.
+ * XXX i#7312: Refactoring how we load private libraries should eliminate this
+ * complexity along with other similar ones we deal with today (though perhaps adding
+ * its own downsides).
+ */
+static void
+privload_init_dl_pagesize(os_privmod_data_t *libc_opd, byte *glro)
+{
+    int glro_pagesize_offs = 0;
+#    define LIBC_GETPAGESIZE_NAME "getpagesize"
+    byte *getpagesize_pc = get_proc_address_from_os_data(
+        &libc_opd->os_data, libc_opd->load_delta, LIBC_GETPAGESIZE_NAME, NULL);
+    if (getpagesize_pc != NULL) {
+        /* glibc's __getpagesize() is:
+         *   assert (GLRO(dl_pagesize) != 0);
+         *   return GLRO(dl_pagesize);
+         * Across x86-64, x86-32, AArch64, ARM, and RISC-V 64, it loads &_rtld_global_ro
+         * from the GOT and then loads _dl_pagesize via a base+disp load right before
+         * the zero check and return, e.g.:
+         *   x86-64:  mov 0x18(%rax), %rax
+         *   x86-32:  mov 0xc(%eax), %eax
+         *   AArch64: ldr x0, [x0, #0x18]
+         *   ARM:     ldr r0, [r3, #0xc]
+         *   RISC-V:  ld  a0, 24(a5)
+         * The last non-stack base+disp load before the first non-call CTI gives the
+         * offset of _dl_pagesize in _rtld_global_ro.
+         */
+        instr_noalloc_t noalloc;
+        instr_noalloc_init(GLOBAL_DCONTEXT, &noalloc);
+        instr_t *instr = instr_from_noalloc(&noalloc);
+        byte *pc = getpagesize_pc;
+#    ifdef ARM
+        dr_isa_mode_t old_mode;
+        dr_isa_mode_t isa_mode =
+            TESTANY(1, (ptr_uint_t)pc) ? DR_ISA_ARM_THUMB : DR_ISA_ARM_A32;
+        dr_set_isa_mode(GLOBAL_DCONTEXT, isa_mode, &old_mode);
+        pc = PC_AS_LOAD_TGT(isa_mode, pc);
+#    endif
+        const int MAX_INSTRS = 16;
+        int last_disp = 0;
+        for (int i = 0; i < MAX_INSTRS; i++) {
+            instr_reset(GLOBAL_DCONTEXT, instr);
+            pc = decode(GLOBAL_DCONTEXT, pc, instr);
+            if (pc == NULL || !instr_valid(instr))
+                break;
+            if (instr_is_cti(instr) && !instr_is_call(instr)) {
+                glro_pagesize_offs = last_disp;
+                break;
+            }
+            if (instr_reads_memory(instr)) {
+                for (int j = 0; j < instr_num_srcs(instr); j++) {
+                    opnd_t src = instr_get_src(instr, j);
+                    if (opnd_is_base_disp(src) && !opnd_is_far_base_disp(src) &&
+                        opnd_get_base(src) != REG_XSP) {
+                        int disp = opnd_get_disp(src);
+                        if (disp > 0)
+                            last_disp = disp;
+                    }
+                }
+            }
+        }
+#    ifdef ARM
+        dr_set_isa_mode(GLOBAL_DCONTEXT, old_mode, NULL);
+#    endif
+        if (glro_pagesize_offs > 0) {
+            LOG(GLOBAL, LOG_LOADER, 2,
+                "%s: decoded %s @%p and found _dl_pagesize offset 0x%x for glro %p\n",
+                __FUNCTION__, LIBC_GETPAGESIZE_NAME, getpagesize_pc, glro_pagesize_offs,
+                glro);
+        }
+    }
+    /* Sanity-check the decoded offset (must be small and size_t-aligned), and fall back
+     * to the standard glibc layout (offset 3 * sizeof(void *): _dl_debug_mask,
+     * _dl_platform, _dl_platformlen, _dl_pagesize) if decoding failed.
+     */
+    const int MAX_GLRO_PAGESIZE_OFFS = 0x100;
+    if (glro_pagesize_offs <= 0 || glro_pagesize_offs >= MAX_GLRO_PAGESIZE_OFFS ||
+        !ALIGNED(glro_pagesize_offs, sizeof(size_t))) {
+        glro_pagesize_offs = 3 * sizeof(void *);
+        LOG(GLOBAL, LOG_LOADER, 2,
+            "%s: falling back to default _dl_pagesize offset 0x%x for glro %p\n",
+            __FUNCTION__, glro_pagesize_offs, glro);
+    }
+    size_t cur_pagesize = 0;
+    if (!d_r_safe_read(glro + glro_pagesize_offs, sizeof(cur_pagesize), &cur_pagesize)) {
+        SYSLOG_INTERNAL_WARNING("%s: failed to read _dl_pagesize at " PFX "+0x%x",
+                                __FUNCTION__, glro, glro_pagesize_offs);
+        return;
+    }
+    if (cur_pagesize == PAGE_SIZE) {
+        LOG(GLOBAL, LOG_LOADER, 2,
+            "%s: _dl_pagesize already matches PAGE_SIZE (" SZFMT ")\n", __FUNCTION__,
+            cur_pagesize);
+        return;
+    }
+    /* Verify the existing value looks like an uninitialized (0) or compile-time default
+     * EXEC_PAGESIZE (power of two between 4 KB and 64 KB) before overwriting it.
+     */
+    const size_t MIN_PAGESIZE = 4096;
+    const size_t MAX_PAGESIZE = 65536;
+    if (cur_pagesize != 0 &&
+        (!IS_POWER_OF_2(cur_pagesize) || cur_pagesize < MIN_PAGESIZE ||
+         cur_pagesize > MAX_PAGESIZE)) {
+        SYSLOG_INTERNAL_WARNING("%s: unexpected _dl_pagesize value " PIFX " at " PFX
+                                "+0x%x; skipping update",
+                                __FUNCTION__, cur_pagesize, glro, glro_pagesize_offs);
+        return;
+    }
+    size_t page_size = PAGE_SIZE, written;
+    if (!safe_write_ex(glro + glro_pagesize_offs, sizeof(page_size), &page_size,
+                       &written) ||
+        written != sizeof(page_size)) {
+        SYSLOG_INTERNAL_WARNING("%s: failed to write _dl_pagesize at " PFX "+0x%x",
+                                __FUNCTION__, glro, glro_pagesize_offs);
+    } else {
+        LOG(GLOBAL, LOG_LOADER, 2,
+            "%s: updated _dl_pagesize at " PFX "+0x%x from " SZFMT " to " SZFMT "\n",
+            __FUNCTION__, glro, glro_pagesize_offs, cur_pagesize, page_size);
+    }
+}
+#endif
+
 void
 privload_os_finalize(privmod_t *privmod)
 {
@@ -740,6 +867,18 @@ privload_os_finalize(privmod_t *privmod)
                                                            LIBC_STDIN_NAME, NULL);
     privmod_stderr = (FILE **)get_proc_address_from_os_data(
         &opd->os_data, opd->load_delta, LIBC_STDERR_NAME, NULL);
+    /* i#8377: Set _rtld_global_ro._dl_pagesize in the private ld.so to the actual host
+     * PAGE_SIZE before __libc_early_init() (which reads it), and even on glibc < 2.34.
+     */
+    byte *glro = NULL;
+    if (privmod_ld_linux != NULL) {
+        os_privmod_data_t *ld_opd =
+            (os_privmod_data_t *)privmod_ld_linux->os_privmod_data;
+        glro = get_proc_address_from_os_data(&ld_opd->os_data, ld_opd->load_delta,
+                                             "_rtld_global_ro", NULL);
+        if (glro != NULL)
+            privload_init_dl_pagesize(opd, glro);
+    }
     /* i#5133: glibc 2.32+ has ld.so call a hardcoded initializer before calling the
      * regular ELF constructors.
      */
@@ -779,9 +918,6 @@ privload_os_finalize(privmod_t *privmod)
         SYSLOG_INTERNAL_WARNING("glibc 2.34+ i#5437 workaround failed: missed ld");
         return;
     }
-    os_privmod_data_t *ld_opd = (os_privmod_data_t *)privmod_ld_linux->os_privmod_data;
-    byte *glro = get_proc_address_from_os_data(&ld_opd->os_data, ld_opd->load_delta,
-                                               "_rtld_global_ro", NULL);
     if (glro == NULL) {
         SYSLOG_INTERNAL_WARNING("glibc 2.34+ i#5437 workaround failed: missed glro");
         return;

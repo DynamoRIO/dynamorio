@@ -571,5 +571,11 @@ test_redirect(void)
     unsigned long procname = getauxval(AT_EXECFN);
     DR_ASSERT(procname != 0);
     DR_ASSERT(strstr((const char *)procname, "file_io") != NULL);
+
+    /* Test private libc page size matches host PAGE_SIZE (i#8377). */
+    DR_ASSERT(sysconf(_SC_PAGESIZE) == (long)dr_page_size());
+#    ifdef __GLIBC__
+    DR_ASSERT(getpagesize() == (int)dr_page_size());
+#    endif
 #endif
 }
