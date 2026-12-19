@@ -1,6 +1,7 @@
 /* **********************************************************
  * Copyright (c) 2015-2026 Google, Inc.  All rights reserved.
  * Copyright (c) 2026 Meta Platforms, Inc.  All rights reserved.
+ * Copyright 2019, 2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
  * **********************************************************/
 
 /*
@@ -574,8 +575,8 @@ droption_t<std::string>
             "can be specified, separated by a colon (\":\").",
             "Predefined types: " CPU_CACHE ", " MISS_ANALYZER ", " TLB ", " REUSE_DIST
             ", " REUSE_TIME ", " HISTOGRAM ", " BASIC_COUNTS ", " INVARIANT_CHECKER
-            ", " SCHEDULE_STATS ", or " RECORD_FILTER ". The " RECORD_FILTER
-            " tool cannot be combined with the others "
+            ", " SCHEDULE_STATS ", " RECORD_FILTER ", or " ASTF_WRITER
+            ". The " RECORD_FILTER " tool cannot be combined with the others "
             "as it operates on raw disk records. "
             "To invoke an external tool: specify its name as identified by a "
             "name.drcachesim config file in the DR tools directory.");
@@ -1416,6 +1417,15 @@ droption_t<double> op_max_load_imbalance(
     "thread for the highest activity core is paused until the ratio drops below "
     "this value. A value below 1 disables the feature. Values under 1.5 can be "
     "difficult to achieve and may incur noticeable overhead.");
+
+#ifdef AARCH64
+// TODO i#8298: Add detail about the trade-offs between compression types.
+droption_t<std::string> op_astf_compress(
+    DROPTION_SCOPE_FRONTEND, "astf_compress", "zlib",
+    "ASTF trace compression: \"zlib\",\"lzma\",\"none\"",
+    "Specifies the compression type to use for ASTF trace files: \"zlib\", \"lzma\", or "
+    "\"none\".");
+#endif
 
 } // namespace drmemtrace
 } // namespace dynamorio
