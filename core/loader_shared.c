@@ -43,6 +43,9 @@
 #ifndef LINUX_KERNEL
 /* The kernel has no stdint.h and has SIZE_MAX in its base headers. */
 #    include <stdint.h> /* For SIZE_MAX. */
+#    ifdef UNIX
+#        include <errno.h>
+#    endif
 #endif
 
 /* ok to be in .data w/ no sentinel head node b/c never empties out
@@ -951,12 +954,20 @@ mock_global_heap_alloc(size_t size HEAPACCT(which_heap_t which));
  * to the standard alignment used by most allocators.  This memory
  * is also not guaranteed-reachable.
  */
+#if defined(UNIX) && !defined(LINUX_KERNEL)
+#    define SET_REDIRECT_ERRNO(err) privload_set_errno(err)
+#else
+#    define SET_REDIRECT_ERRNO(err) /* nothing */
+#endif
+
 void *
 redirect_aligned_alloc(size_t alignment, size_t size)
 {
     void *mem;
-    if (!IS_POWER_OF_2(alignment))
+    if (alignment == 0 || !IS_POWER_OF_2(alignment)) {
+        SET_REDIRECT_ERRNO(EINVAL);
         return NULL;
+    }
     size_t header_size = HEADER_WORD_SIZE;
     if (alignment < STANDARD_HEAP_ALIGNMENT) {
         /* Do not bother to support HEAP_ALIGNMENT < STANDARD_HEAP_ALIGNMENT.
@@ -984,11 +995,13 @@ redirect_aligned_alloc(size_t alignment, size_t size)
 #ifndef STANDALONE_UNIT_TEST /* Disable to let us test this path more easily. */
         CLIENT_ASSERT(false, "malloc failed: size requested is too large");
 #endif
+        SET_REDIRECT_ERRNO(ENOMEM);
         return NULL;
     }
     mem = GLOBAL_HEAP_ALLOC(alloc_size HEAPACCT(ACCT_LIBDUP));
     if (mem == NULL) {
         CLIENT_ASSERT(false, "malloc failed: out of memory");
+        SET_REDIRECT_ERRNO(ENOMEM);
         return NULL;
     }
     ptr_uint_t res = ALIGN_FORWARD((ptr_uint_t)mem + header_size, alignment);
@@ -1099,6 +1112,10 @@ void *
 redirect_calloc(size_t nmemb, size_t size)
 {
     void *buf = NULL;
+    if (nmemb != 0 && size > SIZE_MAX / nmemb) {
+        SET_REDIRECT_ERRNO(ENOMEM);
+        return NULL;
+    }
     size = size * nmemb;
 
     buf = redirect_malloc(size);
@@ -1132,6 +1149,8 @@ redirect_strdup(const char *str)
         return NULL;
     str_len = strlen(str) + 1 /* null char */;
     dup = (char *)redirect_malloc(str_len);
+    if (dup == NULL)
+        return NULL;
     strncpy(dup, str, str_len);
     dup[str_len - 1] = '\0';
     return dup;
@@ -1268,14 +1287,30 @@ unit_test_redirect_heap(void)
     redirect_free(p);
 
     /* Test a too-large size. */
+    IF_UNIX(errno = 0;)
     p = redirect_aligned_alloc(STANDARD_HEAP_ALIGNMENT, SIZE_MAX - 1);
     ASSERT(p == NULL);
+    IF_UNIX(ASSERT(errno == ENOMEM);)
     /* Test a non-power-of-2 alignment. */
+    IF_UNIX(errno = 0;)
     p = redirect_aligned_alloc(STANDARD_HEAP_ALIGNMENT + 1, 8);
     ASSERT(p == NULL);
+    IF_UNIX(ASSERT(errno == EINVAL);)
+    /* Test a 0 alignment. */
+    IF_UNIX(errno = 0;)
+    p = redirect_aligned_alloc(0, 8);
+    ASSERT(p == NULL);
+    IF_UNIX(ASSERT(errno == EINVAL);)
     /* Test a too-large size+alignment. */
+    IF_UNIX(errno = 0;)
     p = redirect_aligned_alloc(1ULL << IF_X64_ELSE(63, 31), 8);
     ASSERT(p == NULL);
+    IF_UNIX(ASSERT(errno == ENOMEM);)
+    /* Test calloc multiplication overflow. */
+    IF_UNIX(errno = 0;)
+    p = redirect_calloc(SIZE_MAX, 2);
+    ASSERT(p == NULL);
+    IF_UNIX(ASSERT(errno == ENOMEM);)
 
     /* Test allocation where the backing memory has different HEAP_ALIGNMENT aligned
      * offsets.

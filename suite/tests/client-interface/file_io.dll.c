@@ -41,8 +41,10 @@
 #ifdef WINDOWS
 #    include <windows.h>
 #else
+#    include <errno.h>
 #    include <fcntl.h>
 #    include <stdlib.h>
+#    include <sys/stat.h>
 #    include <unistd.h>
 #    include <time.h>
 #    ifdef LINUX
@@ -557,20 +559,88 @@ test_redirect(void)
     dr_close_file(fd);
     /* Now open with libc open() and O_RDWR as a regression test with the trigger
      * of the i#7562 bug where O_RDWR leads to file truncation (now fixed).
+     * Also verify that successful redirected calls leave errno unchanged (i#8300).
      */
+    errno = EAGAIN;
     int libc_fd = open(path, O_RDWR, 0666);
+    DR_ASSERT(libc_fd >= 0);
+    DR_ASSERT(errno == EAGAIN);
     /* Ensure it's not truncated. */
     char buf[64] = {};
+    errno = EAGAIN;
     ssize_t amount = read(libc_fd, buf, strlen(contents) + 1);
+    DR_ASSERT(amount == (ssize_t)strlen(contents));
+    DR_ASSERT(errno == EAGAIN);
     NULL_TERMINATE_BUFFER(buf);
     if (strcmp(buf, contents) != 0)
         dr_fprintf(STDERR, "libc view != DR view\n");
-    close(libc_fd);
+    errno = EAGAIN;
+    ssize_t wrote = write(libc_fd, "!", 1);
+    DR_ASSERT(wrote == 1);
+    DR_ASSERT(errno == EAGAIN);
+    errno = EAGAIN;
+    int close_res = close(libc_fd);
+    DR_ASSERT(close_res == 0);
+    DR_ASSERT(errno == EAGAIN);
+
+    /* Test redirected libc routines returning -1/0 and setting errno on failure
+     * (i#8300).
+     */
+    errno = 0;
+    int bad_fd = open("/nonexistent/path/for/dr/i8300_test", O_RDONLY);
+    DR_ASSERT(bad_fd == -1);
+    DR_ASSERT(errno == ENOENT);
+
+    errno = 0;
+    bad_fd = open(path, O_CREAT | O_EXCL | O_RDWR, 0600);
+    DR_ASSERT(bad_fd == -1);
+    DR_ASSERT(errno == EEXIST);
+
+    if (geteuid() != 0) {
+        DR_ASSERT(chmod(path, 0) == 0);
+        errno = 0;
+        bad_fd = open(path, O_RDONLY);
+        DR_ASSERT(bad_fd == -1);
+        DR_ASSERT(errno == EACCES);
+        DR_ASSERT(chmod(path, 0600) == 0);
+    }
+
+    errno = 0;
+    DR_ASSERT(close(libc_fd) == -1);
+    DR_ASSERT(errno == EBADF);
+
+    errno = 0;
+    DR_ASSERT(close(-1) == -1);
+    DR_ASSERT(errno == EBADF);
+
+    errno = 0;
+    DR_ASSERT(read(-1, buf, sizeof(buf)) == -1);
+    DR_ASSERT(errno == EBADF);
+
+    errno = 0;
+    DR_ASSERT(write(-1, "x", 1) == -1);
+    DR_ASSERT(errno == EBADF);
+
+    int ro_fd = open(path, O_RDONLY);
+    DR_ASSERT(ro_fd >= 0);
+    errno = 0;
+    DR_ASSERT(write(ro_fd, "x", 1) == -1);
+    DR_ASSERT(errno == EBADF);
+    DR_ASSERT(close(ro_fd) == 0);
+
+    DR_ASSERT(dr_delete_file(path));
 
     /* Test getauxval redirection. */
+    errno = EAGAIN;
     unsigned long procname = getauxval(AT_EXECFN);
     DR_ASSERT(procname != 0);
     DR_ASSERT(strstr((const char *)procname, "file_io") != NULL);
+    DR_ASSERT(errno == EAGAIN);
+
+    errno = 0;
+    unsigned long missing_auxv = getauxval(AT_NULL);
+    DR_ASSERT(missing_auxv == 0);
+    DR_ASSERT(errno == ENOENT);
 
     /* Test private libc page size matches host PAGE_SIZE (i#8377). */
     DR_ASSERT(sysconf(_SC_PAGESIZE) == (long)dr_page_size());

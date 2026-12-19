@@ -879,8 +879,12 @@ os_get_disk_free_space(/*IN*/ file_t file_handle,
                        /*OUT*/ uint64 *TotalVolumeBytes /*OPTIONAL*/);
 file_t
 redirect_open(const char *fname, int flags, int mode);
-void
+int
 redirect_close(file_t f);
+ssize_t
+redirect_read(file_t f, void *buf, size_t count);
+ssize_t
+redirect_write(file_t f, const void *buf, size_t count);
 
 #ifdef PROFILE_RDTSC
 extern uint kilo_hertz;

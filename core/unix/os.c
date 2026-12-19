@@ -4637,10 +4637,16 @@ fd_is_in_private_range(file_t fd)
 file_t
 redirect_open(const char *fname, int flags, int mode)
 {
+    if (fname == NULL) {
+        privload_set_errno(EFAULT);
+        return -1;
+    }
     file_t dup;
     file_t res = open_syscall(fname, flags, mode);
-    if (res < 0)
-        return res;
+    if (res < 0) {
+        privload_set_errno(-res);
+        return -1;
+    }
     dup = fd_priv_dup(res);
     if (dup >= 0) {
         close_syscall(res);
@@ -4651,11 +4657,39 @@ redirect_open(const char *fname, int flags, int mode)
     return res;
 }
 
-void
+int
 redirect_close(file_t f)
 {
-    fd_table_remove(f);
-    close_syscall(f);
+    if (f >= 0)
+        fd_table_remove(f);
+    int res = close_syscall(f);
+    if (res < 0) {
+        privload_set_errno(-res);
+        return -1;
+    }
+    return res;
+}
+
+ssize_t
+redirect_read(file_t f, void *buf, size_t count)
+{
+    ssize_t res = read_syscall(f, buf, count);
+    if (res < 0) {
+        privload_set_errno((int)-res);
+        return -1;
+    }
+    return res;
+}
+
+ssize_t
+redirect_write(file_t f, const void *buf, size_t count)
+{
+    ssize_t res = write_syscall(f, buf, count);
+    if (res < 0) {
+        privload_set_errno((int)-res);
+        return -1;
+    }
+    return res;
 }
 
 file_t
