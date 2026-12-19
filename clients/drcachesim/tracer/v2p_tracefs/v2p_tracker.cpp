@@ -446,13 +446,13 @@ v2p_tracker_t::process_trace_line(const char *line)
     uint64_t pfn = (page_ptr - vmemmap_base_) / struct_page_size_;
     const uint64_t max_pmd_pages = pmd_pages();
     const uint64_t max_pmd_order = pmd_order();
+    if (page_size_ == 0 || max_pmd_pages == 0 || pmd_size() == 0)
+        return record_parse_error(TRACE_LINE_ERR_UNINITIALIZED_PAGE_SIZE);
 
     // Determine the affected page count and huge-page status from the event.
     bool is_pmd_huge = false;
     uint64_t pages = 1;
     if (is_pmd) {
-        if (max_pmd_pages == 0)
-            return record_parse_error(TRACE_LINE_ERR_UNINITIALIZED_PAGE_SIZE);
         is_pmd_huge = true;
         pages = max_pmd_pages;
     } else if (is_ptes) {
@@ -480,8 +480,6 @@ v2p_tracker_t::process_trace_line(const char *line)
             // confirm PMD-order and larger allocations via a targeted /proc/<pid>/pagemap
             // scan.
             if (order == max_pmd_order) {
-                if (max_pmd_pages == 0)
-                    return record_parse_error(TRACE_LINE_ERR_UNINITIALIZED_PAGE_SIZE);
                 is_pmd_huge = true;
                 pages = max_pmd_pages;
             } else {
@@ -492,8 +490,6 @@ v2p_tracker_t::process_trace_line(const char *line)
 
     // Check for malformed or corrupted values before computing addresses.
     uint64_t align_size = is_pmd_huge ? pmd_size() : page_size_;
-    if (page_size_ == 0 || align_size == 0)
-        return record_parse_error(TRACE_LINE_ERR_UNINITIALIZED_PAGE_SIZE);
     const uint64_t max_pfn = UINT64_MAX / page_size_;
     if (pages - 1 > max_pfn || pfn > max_pfn - (pages - 1))
         return record_parse_error(TRACE_LINE_ERR_PA_OVERFLOW);
