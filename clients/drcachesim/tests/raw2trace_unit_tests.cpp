@@ -1208,11 +1208,12 @@ test_chunk_v2p(void *drcontext)
     raw.push_back(make_block(offs_move2, 2));
     raw.push_back(make_block(offs_jmp_move3, 1));
     raw.push_back(make_block(offs_move3, 1));
-    // Chunks #5 and #6: queue three copies of the same delayed indirect branch followed
-    // by a non-branch so the 3rd copy starts Chunk #6 without an encoding. This requires
-    // raw2trace to re-emit the encoding at the start of Chunk #6, which tests that
-    // repeated v2p markers are placed before both the branch target and the encoding
-    // (i#8370).
+    // Chunks #5 and #6: synthetically queue three copies of the same delayed indirect
+    // branch followed by a non-branch so the 3rd copy starts Chunk #6 without an
+    // encoding. In real code this can occur via repeated returns through jump thunks or
+    // an rseq loop crossing a chunk boundary. This requires raw2trace to re-emit the
+    // encoding at the start of Chunk #6, which tests that repeated v2p markers are
+    // placed before both the branch target and the encoding (i#8370).
     raw.push_back(make_block(offs_jmp_reg, 1));
     raw.push_back(make_block(offs_jmp_reg, 1));
     raw.push_back(make_block(offs_jmp_reg, 1));
