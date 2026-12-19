@@ -45,6 +45,8 @@ array set length_exempt [list {statsx.h} {1} \
                              {table_t32_base.c} {1} \
                              {table_t32_coproc.c} {1} \
                              {table_encode.c} {1} \
+                             {table_linux.c} {1} \
+                             {table_linux_ioctl.c} {1} \
                              {instr_create_api.h} {1} \
                              {decode_gen.h} {1} \
                              {encode_gen.h} {1} \
