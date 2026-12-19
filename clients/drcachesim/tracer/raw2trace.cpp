@@ -3867,22 +3867,25 @@ raw2trace_t::append_encoding(raw2trace_thread_data_t *tdata, app_pc pc,
 }
 
 bool
-raw2trace_t::insert_post_chunk_encodings(raw2trace_thread_data_t *tdata,
-                                         const trace_entry_t *instr, app_pc decode_pc)
+raw2trace_t::write_instr_with_post_chunk_encodings(raw2trace_thread_data_t *tdata,
+                                                   const trace_entry_t *instr,
+                                                   app_pc decode_pc,
+                                                   const trace_entry_t *branch_target)
 {
-    trace_entry_t encodings[WRITE_BUFFER_SIZE];
-    trace_entry_t *buf = encodings;
+    trace_entry_t entries[WRITE_BUFFER_SIZE];
+    trace_entry_t *buf = entries;
     log(4, "Adding post-chunk-boundary encoding entry for decode=%p app=%p\n", decode_pc,
         instr->addr);
-    if (!append_encoding(tdata, decode_pc, instr->size, buf, encodings))
+    if (branch_target != nullptr)
+        *buf++ = *branch_target;
+    if (!append_encoding(tdata, decode_pc, instr->size, buf, entries))
         return false;
-    if (!tdata->out_file->write(reinterpret_cast<const char *>(encodings),
-                                reinterpret_cast<const char *>(buf) -
-                                    reinterpret_cast<const char *>(encodings))) {
-        tdata->error = "Failed to write to output file";
+    if (static_cast<size_t>(buf - entries) + 1 > WRITE_BUFFER_SIZE) {
+        tdata->error = "Post-chunk encoding buffer overflow";
         return false;
     }
-    return true;
+    *buf++ = *instr;
+    return write_with_v2p_markers(tdata, entries, buf);
 }
 
 void
@@ -4363,6 +4366,7 @@ raw2trace_t::write(raw2trace_thread_data_t *tdata, const trace_entry_t *start,
     }
     if (tdata->out_archive != nullptr) {
         bool prev_was_encoding = false;
+        const trace_entry_t *last_branch_target = nullptr;
         int instr_ordinal = -1;
         for (const trace_entry_t *it = start; it < end; ++it) {
             observe_entry_output(tdata, it);
@@ -4426,17 +4430,28 @@ raw2trace_t::write(raw2trace_thread_data_t *tdata, const trace_entry_t *start,
                     // with it->size == 0)? We're anyway skipping over those entries here
                     // so maybe we could avoid adding them to decode_pcs.
                     (record_encoding_emitted(tdata, *(decode_pcs + instr_ordinal))) {
-                    // Write any data we were waiting until post-loop to write.
-                    if (it > start && !write_with_v2p_markers(tdata, start, it))
+                    DEBUG_ASSERT(last_branch_target == nullptr ||
+                                 (it > start && last_branch_target == it - 1));
+                    const trace_entry_t *flush_end =
+                        last_branch_target != nullptr ? last_branch_target : it;
+                    // Write any data we were waiting until post-loop to write, then
+                    // write the optional branch target, re-emitted encoding(s), and
+                    // instruction together through write_with_v2p_markers() so v2p
+                    // markers precede the whole instruction group.
+                    if (flush_end > start &&
+                        !write_with_v2p_markers(tdata, start, flush_end))
                         return false;
-                    if (!insert_post_chunk_encodings(tdata, it,
-                                                     *(decode_pcs + instr_ordinal)))
-                        return false;
-                    if (!write_with_v2p_markers(tdata, it, it + 1))
+                    if (!write_instr_with_post_chunk_encodings(
+                            tdata, it, *(decode_pcs + instr_ordinal), last_branch_target))
                         return false;
                     start = it + 1;
                 }
             }
+            if (type_is_instr(static_cast<trace_type_t>(it->type)))
+                last_branch_target = nullptr;
+            else if (it->type == TRACE_TYPE_MARKER &&
+                     it->size == TRACE_MARKER_TYPE_BRANCH_TARGET)
+                last_branch_target = it;
             if (it->type == TRACE_TYPE_ENCODING)
                 prev_was_encoding = true;
             else {
