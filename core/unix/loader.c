@@ -1696,8 +1696,9 @@ redirect_dlsym(void *handle, const char *symbol);
 
 #if defined(LINUX) && !defined(ANDROID)
 /* These are not yet supported by Android's Bionic */
+struct _tls_index_t;
 void *
-redirect___tls_get_addr(void);
+redirect___tls_get_addr(struct _tls_index_t *ti);
 
 void *
 redirect____tls_get_addr(void);
