@@ -71,7 +71,7 @@ typedef struct _memquery_iter_t {
      * to unprotect and reprotect if in .data).
      */
 #define MEMQUERY_INTERNAL_DATA_LEN 116 /* 104 bytes needed for MacOS 64-bit */
-    char internal[MEMQUERY_INTERNAL_DATA_LEN];
+    ALIGN_VAR(8) char internal[MEMQUERY_INTERNAL_DATA_LEN];
 } memquery_iter_t;
 
 void
