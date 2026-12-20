@@ -2181,6 +2181,7 @@ is_readable_without_exception_try(byte *pc, size_t size);
  * cf. is_readable_without_exception() and is_readable_without_exception_query_os()
  */
 
+#ifndef LINUX_KERNEL
 /* NOTE - uses try/except when possible, is_readable_without_exception otherwise. NOTE -
  * like our other is_readable_without_exception routines this routine offers no guarantee
  * that the string will remain valid after the call returns.  XXX - may be worthwhile
@@ -2188,6 +2189,7 @@ is_readable_without_exception_try(byte *pc, size_t size);
  * safe_read instead of making the caller do it. */
 bool
 is_string_readable_without_exception(char *str, size_t *str_length /* OPTIONAL OUT */);
+#endif
 
 bool
 safe_write_try_except(void *base, size_t size, const void *in_buf, size_t *bytes_written);

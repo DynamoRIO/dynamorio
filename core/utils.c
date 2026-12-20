@@ -2381,6 +2381,10 @@ is_readable_without_exception_try(byte *pc, size_t size)
 #endif
 }
 
+#ifndef LINUX_KERNEL
+/* No callers in kernel mode. Also, TRY_EXCEPT is not ported to the kernel, and the
+ * probe-then-read fallback can fault under SMAP/PAN or during concurrent unmaps (TOCTOU).
+ */
 bool
 is_string_readable_without_exception(char *str, size_t *str_length /* OPTIONAL OUT */)
 {
@@ -2389,8 +2393,6 @@ is_string_readable_without_exception(char *str, size_t *str_length /* OPTIONAL O
     if (str == NULL)
         return false;
 
-#ifndef LINUX_KERNEL
-    /* TRY_EXCEPT is not ported to kernel mode; use safe_read-based probing below. */
     dcontext_t *dcontext = get_thread_private_dcontext();
     if (dcontext != NULL) {
         TRY_EXCEPT(
@@ -2403,9 +2405,7 @@ is_string_readable_without_exception(char *str, size_t *str_length /* OPTIONAL O
             },
             /* except */ { return false; });
         return true;
-    } else
-#endif
-    {
+    } else {
         /* ok have to do this the hard way... */
         char *cur_page = (char *)ALIGN_BACKWARD(str, PAGE_SIZE);
         char *cur_str = str;
@@ -2430,6 +2430,7 @@ is_string_readable_without_exception(char *str, size_t *str_length /* OPTIONAL O
         return false;
     }
 }
+#endif
 
 bool
 safe_write_try_except(void *base, size_t size, const void *in_buf, size_t *bytes_written)
