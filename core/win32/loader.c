@@ -92,6 +92,10 @@ typedef struct _os_privmod_data_t {
 
 static volatile int tls_next_idx;
 static volatile int tls_array_count;
+/* Whether generated code swaps TEB.ThreadLocalStoragePointer.  This is cached
+ * before code generation: the generated code cannot change its decision later.
+ */
+static bool teb_static_tls_swap_enabled;
 /* It is complex to realloc this; it is rarely used so we have a simple max. */
 #define TLS_ARRAY_MAX_SIZE 32
 /* Sizes are immutable once assigned because TLS indices are never reused.  We
@@ -176,6 +180,10 @@ RtlDestroyHeap(HANDLE base);
 void
 os_loader_init_prologue(void)
 {
+    /* Cache this before d_r_arch_init() emits code whose TEB static-TLS behavior
+     * must remain unchanged for the lifetime of that generated code.
+     */
+    teb_static_tls_swap_enabled = should_swap_teb_nonstack_fields();
     app_pc ntdll = get_ntdll_base();
     app_pc drdll = get_dynamorio_dll_start();
     app_pc user32 = NULL;
@@ -557,13 +565,12 @@ should_swap_teb_nonstack_fields(void)
 bool
 should_swap_teb_static_tls(void)
 {
-    /* The generated code's decision whether to swap TEB.ThreadLocalStoragePointer
-     * is fixed at init time.  Since a private library loaded later can introduce
-     * static TLS even when no initially-loaded library uses it, enable the swap
-     * whenever TEB isolation itself is enabled.  The per-thread private arrays
-     * are allocated at their fixed maximum size, so unused slots remain zeroed.
+    /* A private library loaded later can introduce static TLS even when no
+     * initially-loaded library uses it, so the swap follows TEB isolation
+     * itself.  The decision is cached in os_loader_init_prologue() before code
+     * generation; before then there is no static-TLS private array swapping.
      */
-    return should_swap_teb_nonstack_fields();
+    return teb_static_tls_swap_enabled;
 }
 
 static void *
