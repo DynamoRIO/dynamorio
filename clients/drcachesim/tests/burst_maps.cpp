@@ -137,7 +137,7 @@ static void
 clobber_mapping()
 {
     /* Test placing anonymous regions in the exe mapping (i#2566) */
-    const size_t clobber_size = 4096;
+    const size_t clobber_size = dr_page_size();
     void *exe = find_exe_base();
     assert(exe != NULL);
     copy_and_remap(exe, 0, clobber_size);
