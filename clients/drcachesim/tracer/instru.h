@@ -328,20 +328,6 @@ public:
                        DR_PARAM_OUT bool *scratch_used = NULL);
 
 protected:
-    // Shared loop helper that sums the instruction counts of all trace entries in
-    // [start, end), allowing the compiler to inline each subclass's entry size and
-    // per-entry get_instr_count() implementation.
-    template <typename Subclass, typename EntryT>
-    static uint64_t
-    count_buffer_instrs_impl(const Subclass *self, byte *start, byte *end)
-    {
-        DR_ASSERT(start >= end || (end - start) % sizeof(EntryT) == 0);
-        uint64_t count = 0;
-        for (byte *p = start; p < end; p += sizeof(EntryT))
-            count += static_cast<uint64_t>(self->Subclass::get_instr_count(p));
-        return count;
-    }
-
     void (*insert_load_buf_ptr_)(void *, instrlist_t *, instr_t *, reg_id_t);
     // Whether each data ref needs its own PC and type entry (i.e.,
     // this info cannot be inferred from surrounding icache entries).

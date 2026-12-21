@@ -789,6 +789,7 @@ set_local_window(void *drcontext, ptr_int_t value)
     ptr_int_t old_val = get_local_window(data);
     NOTIFY(3, "%s: T%d %zd (old: %zd)\n", __FUNCTION__, dr_get_thread_id(drcontext),
            value, old_val);
+    // Reset when initializing the window (-1) or transitioning to a new window.
     if (value == -1 || old_val != value)
         data->cur_window_has_data = false;
     if (op_offline.get_value()) {

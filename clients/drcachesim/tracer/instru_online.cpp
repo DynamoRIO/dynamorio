@@ -99,7 +99,11 @@ online_instru_t::get_instr_count(byte *buf_ptr) const
 uint64_t
 online_instru_t::count_buffer_instrs(byte *start, byte *end) const
 {
-    return count_buffer_instrs_impl<online_instru_t, trace_entry_t>(this, start, end);
+    DR_ASSERT(start >= end || (end - start) % sizeof(trace_entry_t) == 0);
+    uint64_t count = 0;
+    for (byte *p = start; p < end; p += sizeof(trace_entry_t))
+        count += static_cast<uint64_t>(online_instru_t::get_instr_count(p));
+    return count;
 }
 
 addr_t
