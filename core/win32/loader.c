@@ -1453,49 +1453,51 @@ privload_initialize_tls_data(dcontext_t *dcontext, privmod_t *privmod)
 }
 
 /* Initializes static TLS data for modules that were loaded after existing
- * threads passed thread init.  Thread creation and exit are stopped while we
- * walk both the thread table and the module list.  We intentionally do not
- * invoke TLS callbacks here: they must run in the target thread context, and
- * Windows does not deliver DLL_THREAD_ATTACH retroactively to existing threads
- * for a dynamically loaded library.  Copying the initial TLS image is what
- * makes statically initialized TLS usable on those threads.
+ * threads passed thread init.  We deliberately iterate the thread table while
+ * holding all_threads_lock rather than taking a snapshot with
+ * thread_initexit_lock: the latter cannot be acquired while building code cache
+ * fragments, and late library loads can happen from client instrumentation
+ * events.  A thread record cannot be freed while all_threads_lock is held, and
+ * its dcontext outlives the record, so direct iteration is safe.  Threads that
+ * are not fully initialized yet have no private TLS array and will initialize
+ * every module through the regular loader_thread_init() walk; threads that
+ * already passed loader_thread_exit() have a null array and need no data.
+ *
+ * We intentionally do not invoke TLS callbacks here: they must run in the
+ * target thread context, and Windows does not deliver DLL_THREAD_ATTACH
+ * retroactively to existing threads for a dynamically loaded library.
+ * Copying the initial TLS image is what makes statically initialized TLS
+ * usable on those threads.
  */
 void
 os_loader_static_tls_init_existing_threads(void)
 {
-    thread_record_t **threads;
-    int num_threads;
     privmod_t *mod;
 
     if (tls_array_count == 0)
         return;
 
-    /* We must acquire thread_initexit_lock before privload_lock. */
+    /* We must acquire all_threads_lock before privload_lock. */
     ASSERT(!self_owns_recursive_lock(&privload_lock));
-    d_r_mutex_lock(&thread_initexit_lock);
-    get_list_of_threads(&threads, &num_threads);
-    /* The lock order here matches process exit: thread_initexit_lock first,
-     * then privload_lock.  The thread table snapshot remains valid because
-     * thread_initexit_lock is held continuously.
-     */
+    d_r_mutex_lock(&all_threads_lock);
     acquire_recursive_lock(&privload_lock);
-    for (int i = 0; i < num_threads; ++i) {
-        dcontext_t *dcontext = threads[i]->dcontext;
-        if (dcontext == NULL || dcontext == GLOBAL_DCONTEXT ||
-            dcontext->priv_static_tls == NULL)
-            continue;
-        for (mod = privload_first_module(); mod != NULL;
-             mod = privload_next_module(mod)) {
-            os_privmod_data_t *opd = (os_privmod_data_t *)mod->os_privmod_data;
-            if (opd == NULL || opd->tls_size == 0)
+    for (int i = 0; i < HASHTABLE_SIZE(ALL_THREADS_HASH_BITS); ++i) {
+        for (thread_record_t *tr = all_threads[i]; tr != NULL; tr = tr->next) {
+            dcontext_t *dcontext = tr->dcontext;
+            if (dcontext == NULL || dcontext == GLOBAL_DCONTEXT ||
+                dcontext->priv_static_tls == NULL)
                 continue;
-            privload_initialize_tls_data(dcontext, mod);
+            for (mod = privload_first_module(); mod != NULL;
+                 mod = privload_next_module(mod)) {
+                os_privmod_data_t *opd = (os_privmod_data_t *)mod->os_privmod_data;
+                if (opd == NULL || opd->tls_size == 0)
+                    continue;
+                privload_initialize_tls_data(dcontext, mod);
+            }
         }
     }
     release_recursive_lock(&privload_lock);
-    global_heap_free(threads,
-                     num_threads * sizeof(thread_record_t *) HEAPACCT(ACCT_THREAD_MGT));
-    d_r_mutex_unlock(&thread_initexit_lock);
+    d_r_mutex_unlock(&all_threads_lock);
 }
 
 bool
