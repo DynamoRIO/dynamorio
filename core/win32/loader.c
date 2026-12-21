@@ -484,7 +484,12 @@ os_loader_thread_exit(dcontext_t *dcontext)
      */
     ntdll_redir_fls_thread_exit(dcontext->priv_fls_data);
     if (tls_array_count > 0) {
-        byte **tls_array = (byte **)dcontext->priv_static_tls;
+        byte **tls_array;
+        /* Serialize with os_loader_static_tls_init_existing_threads(), which
+         * iterates thread arrays while holding all_threads_lock.
+         */
+        d_r_mutex_lock(&all_threads_lock);
+        tls_array = (byte **)dcontext->priv_static_tls;
         if (tls_array != NULL) {
             /* Live modules free their own TLS in privload_call_entry().  Reclaim
              * anything left here, which can happen when a module is explicitly
@@ -502,6 +507,7 @@ os_loader_thread_exit(dcontext_t *dcontext)
         HEAP_ARRAY_FREE(GLOBAL_DCONTEXT, dcontext->priv_static_tls, byte *,
                         tls_array_count, ACCT_OTHER, PROTECTED);
         dcontext->priv_static_tls = NULL;
+        d_r_mutex_unlock(&all_threads_lock);
     }
 }
 
@@ -1458,10 +1464,11 @@ privload_initialize_tls_data(dcontext_t *dcontext, privmod_t *privmod)
  * thread_initexit_lock: the latter cannot be acquired while building code cache
  * fragments, and late library loads can happen from client instrumentation
  * events.  A thread record cannot be freed while all_threads_lock is held, and
- * its dcontext outlives the record, so direct iteration is safe.  Threads that
- * are not fully initialized yet have no private TLS array and will initialize
- * every module through the regular loader_thread_init() walk; threads that
- * already passed loader_thread_exit() have a null array and need no data.
+ * os_loader_thread_exit() uses the same lock while freeing the private TLS
+ * array, so direct iteration is safe.  Threads that are not fully initialized
+ * yet have no private TLS array and will initialize every module through the
+ * regular loader_thread_init() walk; threads that already passed
+ * loader_thread_exit() have a null array and need no data.
  *
  * We intentionally do not invoke TLS callbacks here: they must run in the
  * target thread context, and Windows does not deliver DLL_THREAD_ATTACH
