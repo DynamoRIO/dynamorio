@@ -394,8 +394,8 @@ os_loader_thread_init_prologue(dcontext_t *dcontext)
      * time, so a library loaded later cannot enable the swap retroactively.
      */
     if (should_swap_teb_static_tls()) {
-        byte **tls_array = HEAP_ARRAY_ALLOC(
-            GLOBAL_DCONTEXT, byte *, TLS_ARRAY_MAX_SIZE, ACCT_OTHER, PROTECTED);
+        byte **tls_array = HEAP_ARRAY_ALLOC(GLOBAL_DCONTEXT, byte *, TLS_ARRAY_MAX_SIZE,
+                                            ACCT_OTHER, PROTECTED);
         memset(tls_array, 0, TLS_ARRAY_MAX_SIZE * sizeof(byte *));
         /* Publish only the cleared array.  A concurrent late load either sees
          * the array or leaves initialization to loader_thread_init().
@@ -1497,6 +1497,11 @@ os_loader_static_tls_init_existing_threads(void)
     /* We must acquire all_threads_lock before privload_lock. */
     ASSERT(!self_owns_recursive_lock(&privload_lock));
     d_r_mutex_lock(&all_threads_lock);
+    /* Standalone loader tests can load libraries without a thread table. */
+    if (all_threads == NULL) {
+        d_r_mutex_unlock(&all_threads_lock);
+        return;
+    }
     acquire_recursive_lock(&privload_lock);
     for (int i = 0; i < HASHTABLE_SIZE(ALL_THREADS_HASH_BITS); ++i) {
         for (thread_record_t *tr = all_threads[i]; tr != NULL; tr = tr->next) {
