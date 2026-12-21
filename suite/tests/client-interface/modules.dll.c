@@ -321,7 +321,8 @@ test_aux_lib(client_id_t id)
     if (thread_started) {
         dr_event_signal(tls_thread_continue);
         dr_event_wait(tls_thread_done);
-        if (late_tls_read != NULL && late_tls_read() != STATIC_TLS_INIT_VAL + 1) {
+        if (late_tls_read != NULL && late_tls_write != NULL &&
+            late_tls_read() != STATIC_TLS_INIT_VAL + 1) {
             dr_fprintf(STDERR,
                        "ERROR: loader thread TLS changed to 0x%x while testing the "
                        "pre-existing thread\n",
@@ -336,7 +337,7 @@ test_aux_lib(client_id_t id)
     tls_thread_done = NULL;
 #endif
 
-    if (!dr_unload_aux_library(lib))
+    if (lib != NULL && !dr_unload_aux_library(lib))
         dr_fprintf(STDERR, "ERROR: unable to unload %s\n", buf);
 }
 
