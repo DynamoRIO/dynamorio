@@ -136,9 +136,16 @@ offline_instru_t::offline_instru_t(
                         /*hash_key_func=*/nullptr, /*cmp_key_func=*/nullptr);
 }
 
-void
+bool
 offline_instru_t::dump_module_info(char **buf_out, size_t *size_out, size_t *wrote_out)
 {
+    if (buf_out == nullptr || size_out == nullptr || wrote_out == nullptr)
+        return false;
+    *buf_out = nullptr;
+    *size_out = 0;
+    *wrote_out = 0;
+    if (standalone_)
+        return false;
     drcovlib_status_t res;
     size_t size = 8192;
     char *buf;
@@ -150,11 +157,12 @@ offline_instru_t::dump_module_info(char **buf_out, size_t *size_out, size_t *wro
             *buf_out = buf;
             *size_out = size;
             *wrote_out = wrote;
-            return;
+            return true;
         }
         dr_global_free(buf, size);
         size *= 2;
     } while (res == DRCOVLIB_ERROR_BUF_TOO_SMALL);
+    return false;
 }
 
 offline_instru_t::~offline_instru_t()
@@ -174,12 +182,13 @@ offline_instru_t::~offline_instru_t()
 
     char *buf = nullptr;
     size_t size = 0, wrote = 0;
-    dump_module_info(&buf, &size, &wrote);
-    if (modfile_ != INVALID_FILE) {
-        ssize_t written = write_file_func_(modfile_, buf, wrote - 1 /*no null*/);
-        DR_ASSERT(written == (ssize_t)wrote - 1);
+    if (dump_module_info(&buf, &size, &wrote)) {
+        if (modfile_ != INVALID_FILE && wrote > 0) {
+            ssize_t written = write_file_func_(modfile_, buf, wrote - 1 /*no null*/);
+            DR_ASSERT(written == (ssize_t)wrote - 1);
+        }
+        dr_global_free(buf, size);
     }
-    dr_global_free(buf, size);
 
     drcovlib_status_t res = drmodtrack_exit();
     DR_ASSERT(res == DRCOVLIB_SUCCESS);
