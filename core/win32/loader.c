@@ -94,6 +94,11 @@ static volatile int tls_next_idx;
 static volatile int tls_array_count;
 /* It is complex to realloc this; it is rarely used so we have a simple max. */
 #define TLS_ARRAY_MAX_SIZE 32
+/* Sizes are immutable once assigned because TLS indices are never reused.  We
+ * keep them beyond the owning module's lifetime so thread exit can reclaim
+ * per-thread data for a module that was explicitly unloaded.
+ */
+static volatile size_t tls_slot_sizes[TLS_ARRAY_MAX_SIZE];
 
 /* Not persistent across code cache execution, so not protected.
  * Synchronized by privload_lock.
@@ -479,6 +484,21 @@ os_loader_thread_exit(dcontext_t *dcontext)
      */
     ntdll_redir_fls_thread_exit(dcontext->priv_fls_data);
     if (tls_array_count > 0) {
+        byte **tls_array = (byte **)dcontext->priv_static_tls;
+        if (tls_array != NULL) {
+            /* Live modules free their own TLS in privload_call_entry().  Reclaim
+             * anything left here, which can happen when a module is explicitly
+             * unloaded before this thread exits.
+             */
+            for (int i = 0; i < tls_array_count; ++i) {
+                if (tls_array[i] != NULL) {
+                    ASSERT(tls_slot_sizes[i] > 0);
+                    global_heap_free(tls_array[i],
+                                     tls_slot_sizes[i] HEAPACCT(ACCT_OTHER));
+                    tls_array[i] = NULL;
+                }
+            }
+        }
         HEAP_ARRAY_FREE(GLOBAL_DCONTEXT, dcontext->priv_static_tls, byte *,
                         tls_array_count, ACCT_OTHER, PROTECTED);
         dcontext->priv_static_tls = NULL;
@@ -1412,6 +1432,72 @@ privload_process_one_import(privmod_t *mod, privmod_t *impmod, IMAGE_THUNK_DATA 
     return true;
 }
 
+static void
+privload_initialize_tls_data(dcontext_t *dcontext, privmod_t *privmod)
+{
+    os_privmod_data_t *opd = (os_privmod_data_t *)privmod->os_privmod_data;
+    byte **tls_array;
+
+    ASSERT(dcontext != NULL && dcontext != GLOBAL_DCONTEXT);
+    ASSERT(opd != NULL && opd->tls_size > 0);
+    tls_array = (byte **)dcontext->priv_static_tls;
+    ASSERT(tls_array_count > opd->tls_idx && tls_array != NULL);
+    if (tls_array[opd->tls_idx] != NULL)
+        return;
+    byte *data = global_heap_alloc(opd->tls_size HEAPACCT(ACCT_OTHER));
+    memcpy(data, opd->tls_init_data, opd->tls_size);
+    LOG(GLOBAL, LOG_LOADER, 2,
+        "Initialized %zd bytes @" PFX " for TLS idx=%d in %s for thread " TIDFMT "\n",
+        opd->tls_size, data, opd->tls_idx, privmod->name, dcontext->owning_thread);
+    tls_array[opd->tls_idx] = data;
+}
+
+/* Initializes static TLS data for modules that were loaded after existing
+ * threads passed thread init.  Thread creation and exit are stopped while we
+ * walk both the thread table and the module list.  We intentionally do not
+ * invoke TLS callbacks here: they must run in the target thread context, and
+ * Windows does not deliver DLL_THREAD_ATTACH retroactively to existing threads
+ * for a dynamically loaded library.  Copying the initial TLS image is what
+ * makes statically initialized TLS usable on those threads.
+ */
+void
+os_loader_static_tls_init_existing_threads(void)
+{
+    thread_record_t **threads;
+    int num_threads;
+    privmod_t *mod;
+
+    if (tls_array_count == 0)
+        return;
+
+    /* We must acquire thread_initexit_lock before privload_lock. */
+    ASSERT(!self_owns_recursive_lock(&privload_lock));
+    d_r_mutex_lock(&thread_initexit_lock);
+    get_list_of_threads(&threads, &num_threads);
+    /* The lock order here matches process exit: thread_initexit_lock first,
+     * then privload_lock.  The thread table snapshot remains valid because
+     * thread_initexit_lock is held continuously.
+     */
+    acquire_recursive_lock(&privload_lock);
+    for (int i = 0; i < num_threads; ++i) {
+        dcontext_t *dcontext = threads[i]->dcontext;
+        if (dcontext == NULL || dcontext == GLOBAL_DCONTEXT ||
+            dcontext->priv_static_tls == NULL)
+            continue;
+        for (mod = privload_first_module(); mod != NULL;
+             mod = privload_next_module(mod)) {
+            os_privmod_data_t *opd = (os_privmod_data_t *)mod->os_privmod_data;
+            if (opd == NULL || opd->tls_size == 0)
+                continue;
+            privload_initialize_tls_data(dcontext, mod);
+        }
+    }
+    release_recursive_lock(&privload_lock);
+    global_heap_free(threads,
+                     num_threads * sizeof(thread_record_t *) HEAPACCT(ACCT_THREAD_MGT));
+    d_r_mutex_unlock(&thread_initexit_lock);
+}
+
 bool
 privload_call_entry(dcontext_t *dcontext, privmod_t *privmod, uint reason)
 {
@@ -1440,20 +1526,14 @@ privload_call_entry(dcontext_t *dcontext, privmod_t *privmod, uint reason)
      */
     if (opd->tls_size > 0 && (reason == DLL_PROCESS_INIT || reason == DLL_THREAD_INIT)) {
         /* Set up the TLS. */
-        ASSERT(dcontext != NULL && dcontext != GLOBAL_DCONTEXT);
         byte **tls_array = (byte **)dcontext->priv_static_tls;
+        ASSERT(dcontext != NULL && dcontext != GLOBAL_DCONTEXT);
         ASSERT(tls_array_count > opd->tls_idx && tls_array != NULL);
         if (tls_array[opd->tls_idx] != NULL) {
             /* Initial thread already set up by process-init call. */
             ASSERT(reason == DLL_THREAD_INIT);
-        } else {
-            byte *data = global_heap_alloc(opd->tls_size HEAPACCT(ACCT_OTHER));
-            memcpy(data, opd->tls_init_data, opd->tls_size);
-            LOG(THREAD, LOG_LOADER, 2,
-                "Initialized %zd bytes @" PFX " for TLS idx=%d in %s\n", opd->tls_size,
-                data, opd->tls_idx, privmod->name);
-            tls_array[opd->tls_idx] = data;
         }
+        privload_initialize_tls_data(dcontext, privmod);
     }
     for (int i = 0; call_routines && i < opd->tls_callback_count; ++i) {
         LOG(GLOBAL, LOG_LOADER, 2,
@@ -2479,6 +2559,8 @@ privload_os_finalize(privmod_t *mod)
     ASSERT_OWN_RECURSIVE_LOCK(true, &privload_lock);
     SELF_UNPROTECT_DATASEC(DATASEC_RARELY_PROT);
     opd->tls_idx = tls_next_idx++;
+    if (opd->tls_idx < TLS_ARRAY_MAX_SIZE)
+        tls_slot_sizes[opd->tls_idx] = opd->tls_size;
     if (opd->tls_idx >= TLS_ARRAY_MAX_SIZE) {
         /* XXX: It is not easy to resize for all threads.  We support late-loaded
          * libraries only up to the fixed per-thread array capacity.

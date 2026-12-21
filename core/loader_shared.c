@@ -329,14 +329,36 @@ loader_make_exit_calls(dcontext_t *dcontext)
     release_recursive_lock(&privload_lock);
 }
 
+#ifdef WINDOWS
+static void
+privload_tls_init_existing_threads(void)
+{
+    if (!past_initial_libs)
+        return;
+    /* A private library entry routine can recursively load another library while
+     * the outer load still owns privload_lock.  The outermost load will perform
+     * this initialization after it releases the final recursive reference.
+     */
+    if (self_owns_recursive_lock(&privload_lock))
+        return;
+    os_loader_static_tls_init_existing_threads();
+}
+#endif
+
 /* Given a path-less name, locates and loads a private library for DR's client.
  * Will also accept a full path.
  */
 app_pc
 locate_and_load_private_library(const char *name, bool reachable)
 {
+    app_pc res;
     DODEBUG(privload_recurse_cnt = 0;);
-    return privload_load_private_library(name, reachable);
+    res = privload_load_private_library(name, reachable);
+#ifdef WINDOWS
+    if (res != NULL)
+        privload_tls_init_existing_threads();
+#endif
+    return res;
 }
 
 /* Load private library for DR's client.  Must be passed a full path. */
@@ -363,6 +385,10 @@ load_private_library(const char *filename, bool reachable)
     if (privmod != NULL)
         res = privmod->base;
     release_recursive_lock(&privload_lock);
+#ifdef WINDOWS
+    if (res != NULL)
+        privload_tls_init_existing_threads();
+#endif
     return res;
 }
 
