@@ -782,7 +782,7 @@ atomic_dec_becomes_zero(volatile int *var)
                                      "fence iorw,iorw"              \
                                      :                              \
                                      : "r"(addr_src), "r"(addr_res) \
-                                     : "memory");                   \
+                                     : "t0", "memory");             \
             } while (0)
 #        define ATOMIC_1BYTE_WRITE(target, value, hot_patch)   \
             do {                                               \
@@ -829,7 +829,7 @@ atomic_dec_becomes_zero(volatile int *var)
                                      "fence iorw,iorw"              \
                                      :                              \
                                      : "r"(addr_src), "r"(addr_res) \
-                                     : "memory");                   \
+                                     : "t0", "memory");             \
             } while (0)
 #        define ATOMIC_8BYTE_ALIGNED_WRITE(target, value, hot_patch) \
             do {                                                     \
@@ -864,7 +864,7 @@ atomic_dec_becomes_zero(volatile int *var)
                                      "fence iorw,iorw"              \
                                      :                              \
                                      : "r"(addr_src), "r"(addr_res) \
-                                     : "memory");                   \
+                                     : "t0", "memory");             \
             } while (0)
 
 #        define ADDI_suffix(sfx, var, val, align)                              \
