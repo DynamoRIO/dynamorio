@@ -210,6 +210,8 @@ public:
     get_entry_size(byte *buf_ptr) const = 0;
     virtual int
     get_instr_count(byte *buf_ptr) const = 0;
+    virtual uint64_t
+    count_buffer_instrs(byte *start, byte *end) const = 0;
     virtual addr_t
     get_entry_addr(void *drcontext, byte *buf_ptr) = 0;
     virtual void
@@ -359,6 +361,8 @@ public:
     get_entry_size(byte *buf_ptr) const override;
     int
     get_instr_count(byte *buf_ptr) const override;
+    uint64_t
+    count_buffer_instrs(byte *start, byte *end) const override;
     addr_t
     get_entry_addr(void *drcontext, byte *buf_ptr) override;
     void
@@ -456,6 +460,8 @@ public:
     get_entry_size(byte *buf_ptr) const override;
     int
     get_instr_count(byte *buf_ptr) const override;
+    uint64_t
+    count_buffer_instrs(byte *start, byte *end) const override;
     addr_t
     get_entry_addr(void *drcontext, byte *buf_ptr) override;
     void

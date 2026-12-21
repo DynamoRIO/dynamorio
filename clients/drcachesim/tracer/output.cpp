@@ -135,9 +135,10 @@ buffer_contains_nontrivial_data(per_thread_t *data)
 
 // Returns whether we've reached the end of this tracing window.
 static bool
-count_traced_instrs(void *drcontext, uintptr_t toadd, uint64 trace_for_instrs)
+count_traced_instrs(per_thread_t *data, uint64 toadd, uint64 trace_for_instrs)
 {
-    per_thread_t *data = (per_thread_t *)drmgr_get_tls_field(drcontext, tls_idx);
+    if (toadd > 0)
+        data->cur_window_has_data = true;
     data->cur_window_instr_count += toadd;
     if (data->cur_window_instr_count >= local_instr_count_threshold(trace_for_instrs)) {
         uint64 newval = cur_window_instr_count.fetch_add(data->cur_window_instr_count,
@@ -785,10 +786,13 @@ set_local_window(void *drcontext, ptr_int_t value)
 {
     per_thread_t *data = (per_thread_t *)drmgr_get_tls_field(drcontext, tls_idx);
     bool prepended = false;
+    ptr_int_t old_val = get_local_window(data);
     NOTIFY(3, "%s: T%d %zd (old: %zd)\n", __FUNCTION__, dr_get_thread_id(drcontext),
-           value, get_local_window(data));
+           value, old_val);
+    // Reset when initializing the window (-1) or transitioning to a new window.
+    if (value == -1 || old_val != value)
+        data->cur_window_has_data = false;
     if (op_offline.get_value()) {
-        ptr_int_t old_val = get_local_window(data);
         if (old_val < value || value == 0) {
             // Write out empty thread files for each bypassed window.
             while (++old_val < value && op_split_windows.get_value()) {
@@ -1216,7 +1220,7 @@ void
 process_and_output_buffer(void *drcontext, bool skip_size_cap, bool at_thread_exit)
 {
     per_thread_t *data = (per_thread_t *)drmgr_get_tls_field(drcontext, tls_idx);
-    byte *mem_ref, *buf_ptr;
+    byte *buf_ptr;
     byte *redzone;
     bool do_write = true;
     bool triggered_new_window = false;
@@ -1387,8 +1391,8 @@ process_and_output_buffer(void *drcontext, bool skip_size_cap, bool at_thread_ex
         if (op_L0_filter_until_instrs.get_value() && mode == BBDUP_MODE_L0_FILTER) {
             uintptr_t toadd =
                 *(uintptr_t *)TLS_SLOT(data->seg_base, MEMTRACE_TLS_OFFS_ICOUNT);
-            bool reached_L0_filter_until_instrs_limit = count_traced_instrs(
-                drcontext, toadd, op_L0_filter_until_instrs.get_value());
+            bool reached_L0_filter_until_instrs_limit =
+                count_traced_instrs(data, toadd, op_L0_filter_until_instrs.get_value());
             if (reached_L0_filter_until_instrs_limit) {
                 NOTIFY(0, "Adding filter endpoint marker for -L0_filter_until_instrs\n");
                 size_t add =
@@ -1401,15 +1405,15 @@ process_and_output_buffer(void *drcontext, bool skip_size_cap, bool at_thread_ex
                 tracing_mode.store(BBDUP_MODE_TRACE, std::memory_order_release);
                 set_local_mode(data, BBDUP_MODE_TRACE);
             }
-        } else if (get_current_trace_for_instrs_value() > 0) {
+        } else {
             bool hit_window_end = false;
-            for (mem_ref = data->buf_base + header_size; mem_ref < buf_ptr;
-                 mem_ref += instru->sizeof_entry()) {
-                if (!window_changed && !hit_window_end &&
-                    get_current_trace_for_instrs_value() > 0) {
-                    hit_window_end =
-                        count_traced_instrs(drcontext, instru->get_instr_count(mem_ref),
-                                            get_current_trace_for_instrs_value());
+            if (!window_changed) {
+                uint64 trace_for_instrs = get_current_trace_for_instrs_value();
+                if (trace_for_instrs > 0) {
+                    uint64 buf_instrs = instru->count_buffer_instrs(
+                        data->buf_base + header_size, buf_ptr);
+                    hit_window_end = buf_instrs > 0 &&
+                        count_traced_instrs(data, buf_instrs, trace_for_instrs);
                     // We have to finish this buffer so we'll go a little beyond the
                     // precise requested window length.
 
