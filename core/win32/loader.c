@@ -91,7 +91,7 @@ typedef struct _os_privmod_data_t {
 } os_privmod_data_t;
 
 static volatile int tls_next_idx;
-static volatile int tls_array_count;
+static volatile int tls_array_capacity;
 /* Whether generated code swaps TEB.ThreadLocalStoragePointer.  This is cached
  * before code generation: the generated code cannot change its decision later.
  */
@@ -395,15 +395,15 @@ os_loader_thread_init_prologue(dcontext_t *dcontext)
      * time, so a library loaded later cannot enable the swap retroactively.
      */
     if (should_swap_teb_static_tls()) {
-        if (tls_array_count == 0)
-            tls_array_count = TLS_ARRAY_MAX_SIZE;
-        ASSERT(tls_array_count == TLS_ARRAY_MAX_SIZE);
+        if (tls_array_capacity == 0)
+            tls_array_capacity = TLS_ARRAY_MAX_SIZE;
+        ASSERT(tls_array_capacity == TLS_ARRAY_MAX_SIZE);
         dcontext->priv_static_tls = HEAP_ARRAY_ALLOC(
-            GLOBAL_DCONTEXT, byte *, tls_array_count, ACCT_OTHER, PROTECTED);
-        memset(dcontext->priv_static_tls, 0, tls_array_count * sizeof(byte *));
+            GLOBAL_DCONTEXT, byte *, tls_array_capacity, ACCT_OTHER, PROTECTED);
+        memset(dcontext->priv_static_tls, 0, tls_array_capacity * sizeof(byte *));
         d_r_set_tls(STATIC_TLS_TIB_OFFSET, dcontext->priv_static_tls);
         LOG(THREAD, LOG_LOADER, 2, "set up TLS array @" PFX " for %d libraries\n",
-            dcontext->priv_static_tls, tls_array_count);
+            dcontext->priv_static_tls, tls_array_capacity);
     } else
         dcontext->priv_static_tls = NULL;
 
@@ -491,7 +491,7 @@ os_loader_thread_exit(dcontext_t *dcontext)
      * exit.
      */
     ntdll_redir_fls_thread_exit(dcontext->priv_fls_data);
-    if (tls_array_count > 0) {
+    if (tls_array_capacity > 0) {
         byte **tls_array;
         /* Serialize with os_loader_static_tls_init_existing_threads(), which
          * iterates thread arrays while holding all_threads_lock.
@@ -501,11 +501,12 @@ os_loader_thread_exit(dcontext_t *dcontext)
         if (tls_array != NULL) {
             /* Live modules free their own TLS in privload_call_entry().  Reclaim
              * anything left here, which can happen when a module is explicitly
-             * unloaded before this thread exits.
+             * unloaded before this thread exits.  Entries without a recorded
+             * static-TLS size are not ours: the isolated TEB array can also
+             * contain dynamic TLS slots allocated through the regular TEB bitmap.
              */
-            for (int i = 0; i < tls_array_count; ++i) {
-                if (tls_array[i] != NULL) {
-                    ASSERT(tls_slot_sizes[i] > 0);
+            for (int i = 0; i < tls_array_capacity; ++i) {
+                if (tls_array[i] != NULL && tls_slot_sizes[i] > 0) {
                     global_heap_free(tls_array[i],
                                      tls_slot_sizes[i] HEAPACCT(ACCT_OTHER));
                     tls_array[i] = NULL;
@@ -513,7 +514,7 @@ os_loader_thread_exit(dcontext_t *dcontext)
             }
         }
         HEAP_ARRAY_FREE(GLOBAL_DCONTEXT, dcontext->priv_static_tls, byte *,
-                        tls_array_count, ACCT_OTHER, PROTECTED);
+                        tls_array_capacity, ACCT_OTHER, PROTECTED);
         dcontext->priv_static_tls = NULL;
         d_r_mutex_unlock(&all_threads_lock);
     }
@@ -1454,7 +1455,7 @@ privload_initialize_tls_data(dcontext_t *dcontext, privmod_t *privmod)
     ASSERT(dcontext != NULL && dcontext != GLOBAL_DCONTEXT);
     ASSERT(opd != NULL && opd->tls_size > 0);
     tls_array = (byte **)dcontext->priv_static_tls;
-    ASSERT(tls_array_count > opd->tls_idx && tls_array != NULL);
+    ASSERT(tls_array_capacity > opd->tls_idx && tls_array != NULL);
     if (tls_array[opd->tls_idx] != NULL)
         return;
     byte *data = global_heap_alloc(opd->tls_size HEAPACCT(ACCT_OTHER));
@@ -1488,7 +1489,7 @@ os_loader_static_tls_init_existing_threads(void)
 {
     privmod_t *mod;
 
-    if (tls_array_count == 0)
+    if (tls_array_capacity == 0)
         return;
 
     /* We must acquire all_threads_lock before privload_lock. */
@@ -1544,7 +1545,7 @@ privload_call_entry(dcontext_t *dcontext, privmod_t *privmod, uint reason)
         /* Set up the TLS. */
         byte **tls_array = (byte **)dcontext->priv_static_tls;
         ASSERT(dcontext != NULL && dcontext != GLOBAL_DCONTEXT);
-        ASSERT(tls_array_count > opd->tls_idx && tls_array != NULL);
+        ASSERT(tls_array_capacity > opd->tls_idx && tls_array != NULL);
         if (tls_array[opd->tls_idx] != NULL) {
             /* Initial thread already set up by process-init call. */
             ASSERT(reason == DLL_THREAD_INIT);
@@ -1629,7 +1630,7 @@ privload_call_entry(dcontext_t *dcontext, privmod_t *privmod, uint reason)
         /* Free the TLS. */
         ASSERT(dcontext != NULL && dcontext != GLOBAL_DCONTEXT);
         byte **tls_array = (byte **)dcontext->priv_static_tls;
-        ASSERT(tls_array_count > opd->tls_idx && tls_array != NULL);
+        ASSERT(tls_array_capacity > opd->tls_idx && tls_array != NULL);
         LOG(THREAD, LOG_LOADER, 2, "Freeing %zd bytes @" PFX " for TLS idx=%d in %s\n",
             opd->tls_size, tls_array[opd->tls_idx], opd->tls_idx, privmod->name);
         global_heap_free(tls_array[opd->tls_idx], opd->tls_size HEAPACCT(ACCT_OTHER));
