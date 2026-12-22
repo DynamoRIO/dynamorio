@@ -76,16 +76,30 @@ public:
 
     ~zstd_ostreambuf_t() override
     {
-        // Ending the frame flushes all pending data.  A failure here leaves a
-        // truncated frame, which the reader reports as an error.
-        if (ok_)
-            compress(ZSTD_e_end);
+        finish();
         ZSTD_freeCCtx(cctx_);
     }
 
     bool
     is_open() const
     {
+        return ok_ && !finished_;
+    }
+
+    bool
+    finish()
+    {
+        if (finished_)
+            return ok_;
+        finished_ = true;
+        if (ok_) {
+            compress(ZSTD_e_end);
+            file_.flush();
+            file_.close();
+            if (!file_)
+                ok_ = false;
+        }
+        setp(nullptr, nullptr);
         return ok_;
     }
 
@@ -93,7 +107,7 @@ private:
     int
     overflow(int extra_char) override
     {
-        if (!ok_)
+        if (!ok_ || finished_)
             return traits_type::eof();
         if (extra_char != traits_type::eof()) {
             *pptr() = traits_type::to_char_type(extra_char);
@@ -143,6 +157,7 @@ private:
     std::vector<char> src_buf_;
     std::vector<char> dst_buf_;
     bool ok_ = false;
+    bool finished_ = false;
 };
 
 class zstd_ostream_t : public std::ostream {
@@ -157,6 +172,13 @@ public:
     ~zstd_ostream_t() override
     {
         delete rdbuf();
+    }
+
+    void
+    close()
+    {
+        if (!static_cast<zstd_ostreambuf_t *>(rdbuf())->finish())
+            setstate(std::ios::badbit);
     }
 };
 

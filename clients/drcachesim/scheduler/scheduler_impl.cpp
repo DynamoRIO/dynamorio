@@ -193,6 +193,10 @@ scheduler_impl_tmpl_t<memref_t, reader_t>::get_reader(const std::string &path,
     }
 #endif
     // No snappy/zlib support, or didn't find a .sz/.zip file.
+#ifndef HAS_ZSTD
+    if (ends_with(path, ".zst"))
+        return nullptr;
+#endif
     return std::unique_ptr<reader_t>(new default_file_reader_t(path, verbosity));
 }
 
@@ -515,8 +519,17 @@ scheduler_impl_tmpl_t<trace_entry_t, record_reader_t>::get_reader(const std::str
                                                                   int verbosity)
 {
     // TODO i#5675: Add support for other file formats.
-    if (ends_with(path, ".sz") || ends_with(path, ".zst"))
+    if (ends_with(path, ".sz"))
         return nullptr;
+#ifdef HAS_ZSTD
+    if (ends_with(path, ".zst")) {
+        return std::unique_ptr<dynamorio::drmemtrace::record_reader_t>(
+            new zstd_record_file_reader_t(path, verbosity));
+    }
+#else
+    if (ends_with(path, ".zst"))
+        return nullptr;
+#endif
 #ifdef HAS_ZIP
     if (ends_with(path, ".zip")) {
         return std::unique_ptr<dynamorio::drmemtrace::record_reader_t>(

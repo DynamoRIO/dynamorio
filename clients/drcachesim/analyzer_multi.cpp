@@ -518,6 +518,8 @@ analyzer_multi_tmpl_t<RecordType, ReaderType>::analyzer_multi_tmpl_t()
                     op_pt2ir_best_effort.get_value());
                 raw2trace.set_v2p_file(dir.v2p_file_);
                 std::string error = raw2trace.do_conversion();
+                if (error.empty())
+                    error = dir.finish_output_files();
                 if (!error.empty()) {
                     this->success_ = false;
                     this->error_string_ = "raw2trace failed: " + error;

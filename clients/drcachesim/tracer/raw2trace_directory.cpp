@@ -649,6 +649,29 @@ raw2trace_directory_t::initialize_funclist_file(
     return "";
 }
 
+std::string
+raw2trace_directory_t::finish_output_files()
+{
+    std::string error;
+    for (size_t i = 0; i < out_files_.size(); ++i) {
+        std::ostream *fo = out_files_[i];
+        if (fo == nullptr)
+            continue;
+#ifdef HAS_ZSTD
+        if (compress_type_ == "zstd") {
+            static_cast<zstd_ostream_t *>(fo)->close();
+        } else
+#endif
+        {
+            fo->flush();
+        }
+        if (!fo->good() && error.empty()) {
+            error = "Failed to finish output trace file #" + std::to_string(i);
+        }
+    }
+    return error;
+}
+
 raw2trace_directory_t::~raw2trace_directory_t()
 {
     if (modfile_bytes_ != nullptr)
