@@ -1,5 +1,6 @@
 /* **********************************************************
  * Copyright (c) 2015-2026 Google, Inc.  All rights reserved.
+ * Copyright 2019, 2026 Arm Limited and/or its affiliates <open-source-office@arm.com>
  * **********************************************************/
 
 /*
@@ -50,6 +51,7 @@
 #define SYSCALL_MIX "syscall_mix"
 #define VIEW "view"
 #define FUNC_VIEW "func_view"
+#define ASTF_WRITER "astf_writer"
 #define INVARIANT_CHECKER "invariant_checker"
 #define SCHEDULE_STATS "schedule_stats"
 #define RECORD_FILTER "record_filter"
@@ -90,6 +92,7 @@
 #include <string>
 
 #include "droption.h"
+#include "dr_defines.h"
 
 namespace dynamorio {
 namespace drmemtrace {
@@ -267,6 +270,9 @@ extern dynamorio::droption::droption_t<bool> op_pt2ir_best_effort;
 extern dynamorio::droption::droption_t<int> op_scale_timers;
 extern dynamorio::droption::droption_t<int> op_scale_timeouts;
 extern dynamorio::droption::droption_t<double> op_max_load_imbalance;
+#ifdef AARCH64
+extern dynamorio::droption::droption_t<std::string> op_astf_compress;
+#endif
 
 inline bool
 outdir_is_none(const std::string &outdir)
