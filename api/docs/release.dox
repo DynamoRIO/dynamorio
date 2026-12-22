@@ -337,6 +337,8 @@ Further non-compatibility-affecting changes include:
    on x86. It is currently only supported on Linux.
  - Added "zstd" to the drmemtrace -compress option for the final offline trace
    files, when built with libzstd.
+ - Added drmemtrace_boundary_events(), adjusted drmemtrace_get_output_path(),
+   and added drmemtrace_dump_module_info() to better support windowed traces.
 
 **************************************************
 <hr>
@@ -722,8 +724,6 @@ Further non-compatibility-affecting changes include:
  - Added proc_get_vector_length_bytes() for AArch64. This returns the current
    vector length on all ARMv8 hardware including hardware which supports the
    Scalable Vector Extension (SVE).
- - Added drmemtrace_boundary_events(), adjusted drmemtrace_get_output_path(),
-   and added drmemtrace_dump_module_info() to better support windowed traces.
 
 **************************************************
 <hr>
