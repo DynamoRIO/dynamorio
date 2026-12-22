@@ -475,10 +475,8 @@ v2p_tracker_t::process_trace_line(const char *line)
             uint64_t order = flags1 & FOLIO_ORDER_MASK;
             if (order == 0 || order > max_pmd_order)
                 return record_parse_error(TRACE_LINE_ERR_INVALID_ORDER);
-            // Allocating at PMD-order almost always ensures the resulting mapping is
-            // stored in the PMD (not in individual contiguous PTEs). Later PRs will
-            // confirm PMD-order and larger allocations via a targeted /proc/<pid>/pagemap
-            // scan.
+            // Allocating at PMD-order ensures the resulting mapping is stored in the PMD
+            // (not in individual contiguous PTEs).
             if (order == max_pmd_order) {
                 if (max_pmd_pages == 0)
                     return record_parse_error(TRACE_LINE_ERR_UNINITIALIZED_PAGE_SIZE);
