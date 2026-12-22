@@ -1168,8 +1168,9 @@ private:
                     trace_entry_t *&buf, trace_entry_t *buf_start);
 
     bool
-    insert_post_chunk_encodings(raw2trace_thread_data_t *tdata,
-                                const trace_entry_t *instr, app_pc decode_pc);
+    write_instr_with_post_chunk_encodings(raw2trace_thread_data_t *tdata,
+                                          const trace_entry_t *instr, app_pc decode_pc,
+                                          const trace_entry_t *branch_target = nullptr);
 
     // Returns true if there are currently delayed branches that have not been emitted
     // yet.

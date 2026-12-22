@@ -96,6 +96,16 @@ online_instru_t::get_instr_count(byte *buf_ptr) const
     return 1;
 }
 
+uint64_t
+online_instru_t::count_buffer_instrs(byte *start, byte *end) const
+{
+    DR_ASSERT(start >= end || (end - start) % sizeof(trace_entry_t) == 0);
+    uint64_t count = 0;
+    for (byte *p = start; p < end; p += sizeof(trace_entry_t))
+        count += static_cast<uint64_t>(online_instru_t::get_instr_count(p));
+    return count;
+}
+
 addr_t
 online_instru_t::get_entry_addr(void *drcontext, byte *buf_ptr)
 {
@@ -556,13 +566,17 @@ online_instru_t::bb_analysis_cleanup(void *drcontext, void *bb_field)
     // Nothing to do.
 }
 
-void
+bool
 online_instru_t::dump_module_info(char **buf_out, size_t *size_out, size_t *wrote_out)
 {
-    // Nothing to copy.
-    *buf_out = nullptr;
-    *size_out = 0;
-    *wrote_out = 0;
+    // Online mode does not track module info.
+    if (buf_out != nullptr)
+        *buf_out = nullptr;
+    if (size_out != nullptr)
+        *size_out = 0;
+    if (wrote_out != nullptr)
+        *wrote_out = 0;
+    return false;
 }
 
 } // namespace drmemtrace
