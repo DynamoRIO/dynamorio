@@ -4274,7 +4274,8 @@ raw2trace_t::get_next_buffer_timestamp(raw2trace_thread_data_t *tdata,
 // boundaries.
 bool
 raw2trace_t::write_with_v2p_markers(raw2trace_thread_data_t *tdata,
-                                    const trace_entry_t *start, const trace_entry_t *end)
+                                    const trace_entry_t *start, const trace_entry_t *end,
+                                    const trace_entry_t *lookahead_end)
 {
     // We currently detect tracefs-based v2p marker injection by the presence of a
     // v2p file.
@@ -4285,6 +4286,8 @@ raw2trace_t::write_with_v2p_markers(raw2trace_thread_data_t *tdata,
         return false;
     }
     if (use_v2p_tracefs || (tdata->out_archive != nullptr && tdata->has_v2p)) {
+        const trace_entry_t *timestamp_lookahead_end =
+            lookahead_end != nullptr ? lookahead_end : end;
         // Process and inject/repeat v2p markers.
         // It is easier here than to try to insert at every point we add
         // an address-carrying record; we also don't determine the chunk boundaries
@@ -4294,8 +4297,15 @@ raw2trace_t::write_with_v2p_markers(raw2trace_thread_data_t *tdata,
             const trace_entry_t *v2p_insertion_point = start;
             // Tracefs also takes the buffer end to limit how far it looks ahead for
             // timestamps, and returns the insertion point for the translation markers.
-            std::string error = tdata->v2p->process_record(*it, translations_to_add, end,
-                                                           &v2p_insertion_point);
+            // Pass end for prefix records so process_record() does not retain a pointer
+            // past [start, end).
+            const bool is_prefix = it->type == TRACE_TYPE_ENCODING ||
+                (it->type == TRACE_TYPE_MARKER &&
+                 it->size == TRACE_MARKER_TYPE_BRANCH_TARGET);
+            const trace_entry_t *record_buf_end =
+                is_prefix ? end : timestamp_lookahead_end;
+            std::string error = tdata->v2p->process_record(
+                *it, translations_to_add, record_buf_end, &v2p_insertion_point);
             if (!error.empty()) {
                 tdata->error = "Failed to handle v2p: " + error;
                 return false;
@@ -4381,7 +4391,7 @@ raw2trace_t::write(raw2trace_thread_data_t *tdata, const trace_entry_t *start,
                  it->type == TRACE_TYPE_ENCODING) &&
                 tdata->cur_chunk_instr_count >= chunk_instr_count_) {
                 DEBUG_ASSERT(tdata->cur_chunk_instr_count == chunk_instr_count_);
-                if (!write_with_v2p_markers(tdata, start, it))
+                if (!write_with_v2p_markers(tdata, start, it, end))
                     return false;
                 if (!open_new_chunk(tdata))
                     return false;
@@ -4439,7 +4449,7 @@ raw2trace_t::write(raw2trace_thread_data_t *tdata, const trace_entry_t *start,
                     // instruction together through write_with_v2p_markers() so v2p
                     // markers precede the whole instruction group.
                     if (flush_end > start &&
-                        !write_with_v2p_markers(tdata, start, flush_end))
+                        !write_with_v2p_markers(tdata, start, flush_end, end))
                         return false;
                     if (!write_instr_with_post_chunk_encodings(
                             tdata, it, *(decode_pcs + instr_ordinal), last_branch_target))

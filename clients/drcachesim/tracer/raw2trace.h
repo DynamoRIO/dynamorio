@@ -1138,10 +1138,14 @@ private:
                            app_pc target_pc = nullptr);
 
     // Helper used by write() to inject or repeat v2p markers via tdata->v2p and write
-    // [start, end) to tdata->out_file.
+    // [start, end) to tdata->out_file. When writing only the first part of a larger
+    // in-memory buffer (for example, splitting a chunk mid-rseq), lookahead_end gives
+    // the end of the full buffer so timestamp lookahead can still find timestamps in
+    // the remaining unwritten portion. Defaults to end when nullptr.
     bool
     write_with_v2p_markers(raw2trace_thread_data_t *tdata, const trace_entry_t *start,
-                           const trace_entry_t *end);
+                           const trace_entry_t *end,
+                           const trace_entry_t *lookahead_end = nullptr);
 
     // Reads ahead on demand in tdata's raw offline stream to populate
     // tdata->next_buffer_timestamp_us with the next OFFLINE_TYPE_TIMESTAMP (falling
