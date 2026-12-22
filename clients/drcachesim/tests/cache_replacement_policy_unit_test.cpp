@@ -846,9 +846,9 @@ unit_test_cache_flush_set_index()
         constexpr int TOTAL_SIZE = NUM_SETS * ASSOC * LINE_SIZE;
         auto *stats = new cache_stats_t(LINE_SIZE, "", false, false);
         cache_t cache("direct_mapped_lru_flush_test");
-        assert(cache.init(ASSOC, LINE_SIZE, TOTAL_SIZE, nullptr, stats,
-                          std::unique_ptr<policy_lru_t>(
-                              new policy_lru_t(NUM_SETS, ASSOC))));
+        assert(
+            cache.init(ASSOC, LINE_SIZE, TOTAL_SIZE, nullptr, stats,
+                       std::unique_ptr<policy_lru_t>(new policy_lru_t(NUM_SETS, ASSOC))));
         cache.request(make_policy_memref(3 * LINE_SIZE, TRACE_TYPE_READ));
         assert(stats->get_metric(metric_name_t::MISSES) == 1);
         cache.flush(make_policy_memref(3 * LINE_SIZE, TRACE_TYPE_DATA_FLUSH, LINE_SIZE));
@@ -899,9 +899,9 @@ unit_test_cache_flush_set_index()
         constexpr int TOTAL_SIZE = NUM_SETS * ASSOC * LINE_SIZE;
         auto *stats = new cache_stats_t(LINE_SIZE, "", false, false);
         cache_t cache("four_way_lru_flush_test");
-        assert(cache.init(ASSOC, LINE_SIZE, TOTAL_SIZE, nullptr, stats,
-                          std::unique_ptr<policy_lru_t>(
-                              new policy_lru_t(NUM_SETS, ASSOC))));
+        assert(
+            cache.init(ASSOC, LINE_SIZE, TOTAL_SIZE, nullptr, stats,
+                       std::unique_ptr<policy_lru_t>(new policy_lru_t(NUM_SETS, ASSOC))));
         cache.request(make_policy_memref(1 * LINE_SIZE, TRACE_TYPE_READ));
         cache.request(make_policy_memref(3 * LINE_SIZE, TRACE_TYPE_READ));
         cache.flush(make_policy_memref(1 * LINE_SIZE, TRACE_TYPE_DATA_FLUSH, LINE_SIZE));
