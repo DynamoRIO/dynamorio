@@ -1149,6 +1149,7 @@ test_chunk_v2p(void *drcontext)
         XINST_CREATE_move(drcontext, opnd_create_reg(REG1), opnd_create_reg(REG2));
     instr_t *jmp_move3 = XINST_CREATE_jump(drcontext, opnd_create_instr(move3));
     instr_t *jmp_jmp = XINST_CREATE_jump(drcontext, opnd_create_instr(jmp_move3));
+    instr_t *jmp_reg = XINST_CREATE_jump_reg(drcontext, opnd_create_reg(REG1));
     instrlist_append(ilist, nop);
     instrlist_append(ilist, move);
     instrlist_append(ilist, load);
@@ -1156,6 +1157,7 @@ test_chunk_v2p(void *drcontext)
     instrlist_append(ilist, jmp_jmp);
     instrlist_append(ilist, jmp_move3);
     instrlist_append(ilist, move3);
+    instrlist_append(ilist, jmp_reg);
     size_t offs_nop = 0;
     size_t offs_move = offs_nop + instr_length(drcontext, nop);
     size_t offs_load = offs_move + instr_length(drcontext, move);
@@ -1163,6 +1165,7 @@ test_chunk_v2p(void *drcontext)
     size_t offs_jmp_jmp = offs_move2 + instr_length(drcontext, move2);
     size_t offs_jmp_move3 = offs_jmp_jmp + instr_length(drcontext, jmp_jmp);
     size_t offs_move3 = offs_jmp_move3 + instr_length(drcontext, jmp_move3);
+    size_t offs_jmp_reg = offs_move3 + instr_length(drcontext, move3);
 
     constexpr uintptr_t PAGE_SZ = 4096;
     const uintptr_t VA_PC = offs_move;
@@ -1200,8 +1203,20 @@ test_chunk_v2p(void *drcontext)
     const uintptr_t PA_PC_MOVE2 = PA_PC + (offs_move2 - offs_move);
     const uintptr_t VA_PC_JMP_MOVE3 = VA_PC + (offs_jmp_move3 - offs_move);
     const uintptr_t PA_PC_JMP_MOVE3 = PA_PC + (offs_jmp_move3 - offs_move);
+    const uintptr_t VA_PC_JMP_REG = VA_PC + (offs_jmp_reg - offs_move);
+    const uintptr_t PA_PC_JMP_REG = PA_PC + (offs_jmp_reg - offs_move);
     raw.push_back(make_block(offs_move2, 2));
     raw.push_back(make_block(offs_jmp_move3, 1));
+    raw.push_back(make_block(offs_move3, 1));
+    // Chunks #5 and #6: synthetically queue three copies of the same delayed indirect
+    // branch followed by a non-branch so the 3rd copy starts Chunk #6 without an
+    // encoding. In real code this can occur via repeated returns through jump thunks or
+    // an rseq loop crossing a chunk boundary. This requires raw2trace to re-emit the
+    // encoding at the start of Chunk #6, which tests that repeated v2p markers are
+    // placed before both the branch target and the encoding (i#8370).
+    raw.push_back(make_block(offs_jmp_reg, 1));
+    raw.push_back(make_block(offs_jmp_reg, 1));
+    raw.push_back(make_block(offs_jmp_reg, 1));
     raw.push_back(make_block(offs_move3, 1));
     raw.push_back(make_exit());
 
@@ -1326,10 +1341,44 @@ test_chunk_v2p(void *drcontext)
         check_entry(entries, idx, TRACE_TYPE_ENCODING, -1) &&
         check_entry(entries, idx, TRACE_TYPE_INSTR, -1) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CHUNK_FOOTER) &&
-        // Empty chunk #5.
+        // Chunk #5: two copies of jmp_reg (encoding only on the first).
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_RECORD_ORDINAL,
                     // We expect 5 again.
                     41) &&
+        check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP) &&
+        check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID) &&
+        check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS,
+                    PA_PC_JMP_REG) &&
+        check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VIRTUAL_ADDRESS,
+                    VA_PC_JMP_REG) &&
+        check_entry(entries, idx, TRACE_TYPE_ENCODING, -1) &&
+        check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_BRANCH_TARGET,
+                    offs_jmp_reg) &&
+        check_entry(entries, idx, TRACE_TYPE_INSTR_INDIRECT_JUMP, -1, offs_jmp_reg) &&
+        check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_BRANCH_TARGET,
+                    offs_jmp_reg) &&
+        check_entry(entries, idx, TRACE_TYPE_INSTR_INDIRECT_JUMP, -1, offs_jmp_reg) &&
+        check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CHUNK_FOOTER) &&
+        // Chunk #6: repeated v2p markers must precede the branch-target marker,
+        // re-emitted encoding, and instruction (i#8370).
+        check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_RECORD_ORDINAL,
+                    46) &&
+        check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP) &&
+        check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID) &&
+        check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS,
+                    PA_PC_JMP_REG) &&
+        check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VIRTUAL_ADDRESS,
+                    VA_PC_JMP_REG) &&
+        check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_BRANCH_TARGET,
+                    offs_move3) &&
+        check_entry(entries, idx, TRACE_TYPE_ENCODING, -1) &&
+        check_entry(entries, idx, TRACE_TYPE_INSTR_INDIRECT_JUMP, -1, offs_jmp_reg) &&
+        check_entry(entries, idx, TRACE_TYPE_ENCODING, -1) &&
+        check_entry(entries, idx, TRACE_TYPE_INSTR, -1, offs_move3) &&
+        check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CHUNK_FOOTER) &&
+        // Empty chunk #7.
+        check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_RECORD_ORDINAL,
+                    51) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP) &&
         check_entry(entries, idx, TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID) &&
         // Footer.
