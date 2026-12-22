@@ -1062,7 +1062,12 @@ kernel_printk(const char *fmt, ...)
     va_list args;
 
     va_start(args, fmt);
-    vprintk(fmt, args);
+    /* LOGLEVEL_SCHED defers console flushing so that logging cannot self-deadlock on a
+     * console or UART lock that's held by the interrupted kernel code.
+     * TODO i#8382: Replace printk() with lockless per-CPU ring buffers, as deferred
+     * printk still reads current/sp_el0 on AArch64.
+     */
+    vprintk_emit(0, LOGLEVEL_SCHED, NULL, fmt, args);
     va_end(args);
 }
 
