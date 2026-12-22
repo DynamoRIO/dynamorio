@@ -183,14 +183,9 @@ typedef struct _callback_list_t {
 
 /* It's less error-prone if we just have one call_all macro.  We'll
  * reuse call_all_ret above for callbacks that don't have a return
- * value by assigning to a dummy var.  Note that this means we'll
- * have to pass an int-returning type to call_all()
+ * value.
  */
-#define call_all(vec, type, ...)                          \
-    do {                                                  \
-        int dummy UNUSED;                                 \
-        call_all_ret(dummy, =, , vec, type, __VA_ARGS__); \
-    } while (0)
+#define call_all(vec, type, ...) call_all_ret(, , , vec, type, __VA_ARGS__)
 
 /* Lists of callbacks for each event type.  Note that init and nudge
  * callback lists are kept in the client_lib_t data structure below.
@@ -914,19 +909,19 @@ instrument_exit_event(void)
     /* support dr_get_mcontext() from the exit event */
     if (!standalone_library)
         get_thread_private_dcontext()->client_data->mcontext_in_dcontext = true;
-    call_all(exit_callbacks, int (*)(void));
+    call_all(exit_callbacks, void (*)(void));
 }
 
 void
 instrument_post_attach_event(void)
 {
-    call_all(post_attach_callbacks, int (*)(void));
+    call_all(post_attach_callbacks, void (*)(void));
 }
 
 void
 instrument_pre_detach_event(void)
 {
-    call_all(pre_detach_callbacks, int (*)(void));
+    call_all(pre_detach_callbacks, void (*)(void));
 }
 
 void
@@ -1511,7 +1506,7 @@ instrument_thread_init(dcontext_t *dcontext, bool client_thread, bool valid_mc)
     /* i#117/PR 395156: support dr_get_mcontext() from the thread init event */
     if (valid_mc)
         dcontext->client_data->mcontext_in_dcontext = true;
-    call_all(thread_init_callbacks, int (*)(void *), (void *)dcontext);
+    call_all(thread_init_callbacks, void (*)(void *), (void *)dcontext);
     if (valid_mc)
         dcontext->client_data->mcontext_in_dcontext = false;
 #ifdef WINDOWS
@@ -1524,14 +1519,14 @@ instrument_thread_init(dcontext_t *dcontext, bool client_thread, bool valid_mc)
 void
 instrument_fork_init(dcontext_t *dcontext)
 {
-    call_all(fork_init_callbacks, int (*)(void *), (void *)dcontext);
+    call_all(fork_init_callbacks, void (*)(void *), (void *)dcontext);
 }
 #endif
 
 void
 instrument_low_on_memory(void)
 {
-    call_all(low_on_memory_callbacks, int (*)(void));
+    call_all(low_on_memory_callbacks, void (*)(void));
 }
 
 /* PR 536058: split the exit event from thread cleanup, to provide a
@@ -1559,7 +1554,7 @@ instrument_thread_exit_event(dcontext_t *dcontext)
     /* support dr_get_mcontext() from the exit event */
     dcontext->client_data->mcontext_in_dcontext = true;
     /* Note - currently own initexit lock when this is called (see PR 227619). */
-    call_all(thread_exit_callbacks, int (*)(void *), (void *)dcontext);
+    call_all(thread_exit_callbacks, void (*)(void *), (void *)dcontext);
 }
 
 void
@@ -1775,8 +1770,8 @@ instrument_basic_block(dcontext_t *dcontext, app_pc tag, instrlist_t *bb, bool f
      */
     /* We or together the return values */
     call_all_ret(ret, |=, , bb_callbacks,
-                 int (*)(void *, void *, instrlist_t *, bool, bool), (void *)dcontext,
-                 (void *)tag, bb, for_trace, translating);
+                 dr_emit_flags_t (*)(void *, void *, instrlist_t *, bool, bool),
+                 (void *)dcontext, (void *)tag, bb, for_trace, translating);
     if (emitflags != NULL)
         *emitflags = ret;
     DOCHECK(1, { check_ilist_translations(bb); });
@@ -1842,7 +1837,8 @@ instrument_trace(dcontext_t *dcontext, app_pc tag, instrlist_t *trace, bool tran
         dcontext->client_data->mcontext_in_dcontext = true;
 
     /* We or together the return values */
-    call_all_ret(ret, |=, , trace_callbacks, int (*)(void *, void *, instrlist_t *, bool),
+    call_all_ret(ret, |=, , trace_callbacks,
+                 dr_emit_flags_t (*)(void *, void *, instrlist_t *, bool),
                  (void *)dcontext, (void *)tag, trace, translating);
 
     DOCHECK(1, { check_ilist_translations(trace); });
@@ -1888,7 +1884,7 @@ instrument_fragment_deleted(dcontext_t *dcontext, app_pc tag, uint flags)
     if (dcontext == GLOBAL_DCONTEXT)
         dcontext = NULL;
 
-    call_all(fragdel_callbacks, int (*)(void *, void *), (void *)dcontext, (void *)tag);
+    call_all(fragdel_callbacks, void (*)(void *, void *), (void *)dcontext, (void *)tag);
 }
 
 bool
@@ -1899,7 +1895,7 @@ instrument_restore_state(dcontext_t *dcontext, bool restore_memory,
     /* Support both legacy and extended handlers */
     if (restore_state_callbacks.num > 0) {
         call_all(restore_state_callbacks,
-                 int (*)(void *, void *, dr_mcontext_t *, bool, bool), (void *)dcontext,
+                 void (*)(void *, void *, dr_mcontext_t *, bool, bool), (void *)dcontext,
                  info->fragment_info.tag, info->mcontext, restore_memory,
                  info->fragment_info.app_code_consistent);
     }
@@ -1911,7 +1907,7 @@ instrument_restore_state(dcontext_t *dcontext, bool restore_memory,
          * see the event (xref i#424).
          */
         call_all_ret(res, = res &&, , restore_state_ex_callbacks,
-                     int (*)(void *, bool, dr_restore_state_info_t *), (void *)dcontext,
+                     bool (*)(void *, bool, dr_restore_state_info_t *), (void *)dcontext,
                      restore_memory, info);
     }
     CLIENT_ASSERT(!restore_memory || res,
@@ -1975,8 +1971,9 @@ instrument_end_trace(dcontext_t *dcontext, app_pc trace_tag, app_pc next_tag)
     /* Highest priority callback decides how to end the trace (see
      * call_all_ret implementation)
      */
-    call_all_ret(ret, =, , end_trace_callbacks, int (*)(void *, void *, void *),
-                 (void *)dcontext, (void *)trace_tag, (void *)next_tag);
+    call_all_ret(ret, =, , end_trace_callbacks,
+                 dr_custom_trace_action_t (*)(void *, void *, void *), (void *)dcontext,
+                 (void *)trace_tag, (void *)next_tag);
 
     return ret;
 }
@@ -2040,7 +2037,7 @@ instrument_module_load(module_data_t *data, bool previously_loaded)
     /* client shouldn't delete this */
     dcontext->client_data->no_delete_mod_data = data;
 
-    call_all(module_load_callbacks, int (*)(void *, module_data_t *, bool),
+    call_all(module_load_callbacks, void (*)(void *, const module_data_t *, bool),
              (void *)dcontext, data, previously_loaded);
 
     dcontext->client_data->no_delete_mod_data = NULL;
@@ -2059,8 +2056,8 @@ instrument_module_unload(module_data_t *data)
     /* client shouldn't delete this */
     dcontext->client_data->no_delete_mod_data = data;
 
-    call_all(module_unload_callbacks, int (*)(void *, module_data_t *), (void *)dcontext,
-             data);
+    call_all(module_unload_callbacks, void (*)(void *, const module_data_t *),
+             (void *)dcontext, data);
 
     dcontext->client_data->no_delete_mod_data = NULL;
 }
@@ -2128,7 +2125,7 @@ instrument_post_syscall(dcontext_t *dcontext, int sysnum)
     });
     dcontext->whereami = DR_WHERE_SYSCALL_HANDLER;
     dcontext->client_data->in_post_syscall = true;
-    call_all(post_syscall_callbacks, int (*)(void *, int), (void *)dcontext, sysnum);
+    call_all(post_syscall_callbacks, void (*)(void *, int), (void *)dcontext, sysnum);
     dcontext->client_data->in_post_syscall = false;
     dcontext->whereami = old_whereami;
 }
@@ -2175,7 +2172,7 @@ instrument_kernel_xfer(dcontext_t *dcontext, dr_kernel_xfer_type_t type,
      */
     dcontext->client_data->os_cxt = target_os_cxt;
     dcontext->client_data->cur_mc = target_mc;
-    call_all(kernel_xfer_callbacks, int (*)(void *, const dr_kernel_xfer_info_t *),
+    call_all(kernel_xfer_callbacks, void (*)(void *, const dr_kernel_xfer_info_t *),
              (void *)dcontext, &info);
     set_os_cxt_ptr_null(&dcontext->client_data->os_cxt);
     dcontext->client_data->cur_mc = NULL;
@@ -2306,8 +2303,8 @@ instrument_security_violation(dcontext_t *dcontext, app_pc target_pc,
      * changing the action.
      */
     call_all(security_violation_callbacks,
-             int (*)(void *, void *, app_pc, app_pc, dr_security_violation_type_t,
-                     dr_mcontext_t *, dr_security_violation_action_t *),
+             void (*)(void *, void *, app_pc, app_pc, dr_security_violation_type_t,
+                      dr_mcontext_t *, dr_security_violation_action_t *),
              (void *)dcontext, last->tag, source_pc, target_pc, dr_violation,
              &dr_mcontext, &dr_action);
 
@@ -2396,7 +2393,7 @@ instrument_nudge(dcontext_t *dcontext, client_id_t id, uint64 arg)
     get_mcontext(dcontext)->pc = dcontext->next_tag;
 #endif
 
-    call_all(client_libs[i].nudge_callbacks, int (*)(void *, uint64), (void *)dcontext,
+    call_all(client_libs[i].nudge_callbacks, void (*)(void *, uint64), (void *)dcontext,
              arg);
 
 #ifdef UNIX
@@ -5305,7 +5302,7 @@ dr_insert_clean_call_ex_varg(void *drcontext, instrlist_t *ilist, instr_t *where
         MINSERT(ilist, where, mark);
         insert_at = mark;
         call_all(clean_call_insertion_callbacks,
-                 int (*)(void *, instrlist_t *, instr_t *, dr_cleancall_save_t),
+                 void (*)(void *, instrlist_t *, instr_t *, dr_cleancall_save_t),
                  (void *)dcontext, ilist, mark, save_flags);
     }
 
