@@ -582,14 +582,6 @@ os_loader_thread_init_epilogue(dcontext_t *dcontext);
 void
 os_loader_thread_exit(dcontext_t *dcontext);
 
-#ifdef WINDOWS
-/* Initializes static TLS slots for threads that existed before a late private
- * library load.  Caller must not own privload_lock.
- */
-void
-os_loader_static_tls_init_existing_threads(void);
-#endif
-
 char *
 get_shared_lib_name(app_pc map);
 
