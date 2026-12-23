@@ -352,7 +352,7 @@ private:
 
     // Walks every btf_type_t record in [type_start, type_end) sequentially (btf.rst
     // Section 2.2), checks its kind and payload bounds, assigns its type ID in types_,
-    // and indexes named structs and C enum constants.
+    // and indexes named structs and enum pageflags constants.
     bool
     index_types(size_t type_start, size_t type_end)
     {
@@ -387,7 +387,8 @@ private:
                 const char *tname = get_btf_str(rec.name_off);
                 if (tname[0] != '\0')
                     structs_.emplace(tname, type_id);
-            } else if (kind == BTF_KIND_ENUM || kind == BTF_KIND_ENUM64) {
+            } else if ((kind == BTF_KIND_ENUM || kind == BTF_KIND_ENUM64) &&
+                       strcmp(get_btf_str(rec.name_off), "pageflags") == 0) {
                 index_enum_values(kind, vlen, payload_off);
             }
 
@@ -506,7 +507,7 @@ private:
             // Anonymous nested structs and unions have an empty member name
             // (name_off == 0) and expose their fields in the enclosing struct's
             // namespace. Unnamed struct members are permitted in kernel/bpf/btf.c.
-            if (mname[0] == '\0' &&
+            if (member.name_off == 0 &&
                 search_members(member.type, field_name, m_bits, bit_offset_out, type_out,
                                depth + 1)) {
                 return true;
@@ -542,7 +543,7 @@ private:
             }
             const char *ename = get_btf_str(name_off);
             if (ename[0] != '\0')
-                enums_[ename] = val;
+                enums_.emplace(ename, val);
         }
     }
 
@@ -602,8 +603,7 @@ private:
         uint32_t base_type_id = 0;
         if (!find_struct_field("folio", "page", off, ftype) || off != 0 ||
             (base_type_id = resolve_base_type_id(ftype)) == 0 ||
-            BTF_INFO_KIND(types_[base_type_id].rec.info) != BTF_KIND_STRUCT ||
-            strcmp(get_btf_str(types_[base_type_id].rec.name_off), "page") != 0) {
+            page_it == structs_.end() || base_type_id != page_it->second) {
             add_error("struct folio::page is missing or not at +0");
         }
 
@@ -622,11 +622,20 @@ private:
         // Locate the byte holding the compound folio allocation order (so a compound
         // mapping spans 1 << order base pages). Check folio::_folio_order first, then
         // fall back to the low byte of the 8-byte folio::_flags_1 slot.
-        if (find_struct_field("folio", "_folio_order", off, ftype) &&
-            is_plain_int_type(ftype, 1)) {
-            plan_.folio_order_byte_off = off;
+        auto folio_it = structs_.find("folio");
+        const uint64_t folio_sz =
+            (folio_it != structs_.end()) ? types_[folio_it->second].rec.size_or_type : 0;
+        if (find_struct_field("folio", "_folio_order", off, ftype)) {
+            if (is_plain_int_type(ftype, 1) &&
+                static_cast<uint64_t>(off) + 1 <= folio_sz) {
+                plan_.folio_order_byte_off = off;
+            } else {
+                add_error("struct folio::_folio_order is not a 1-byte integer within "
+                          "struct folio");
+            }
         } else if (find_struct_field("folio", "_flags_1", off, ftype) &&
-                   is_plain_int_type(ftype, 8)) {
+                   is_plain_int_type(ftype, 8) &&
+                   static_cast<uint64_t>(off) + 8 <= folio_sz) {
 #if !defined(__BYTE_ORDER__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
 #    error Reading the low byte of folio::_flags_1 requires a little-endian host
 #endif
@@ -663,7 +672,8 @@ private:
     std::vector<parsed_btf_type_t> types_;
     // Map from struct name to its BTF type ID in types_.
     std::unordered_map<std::string, uint32_t> structs_;
-    // Map from C enum constant name (such as PG_head) to its unsigned 64-bit value.
+    // Map from enum pageflags constant name (such as PG_head) to its unsigned 64-bit
+    // value.
     std::unordered_map<std::string, uint64_t> enums_;
 };
 
@@ -694,6 +704,7 @@ v2p_check_kernel_support(const std::string &btf_path, v2p_kernel_plan_t &plan_ou
     checker.validate(btf_raw);
     if (errors.empty())
         return true;
+    plan_out = {};
     for (const std::string &err : errors) {
         if (!error_out.empty())
             error_out += "\n";
