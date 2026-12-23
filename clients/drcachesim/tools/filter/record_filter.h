@@ -210,6 +210,7 @@ protected:
         std::unordered_map<addr_t, std::vector<trace_entry_t>> pc2encoding;
         // Fast-path flag (published under lock) so traces without v2p markers skip
         // locking on address-carrying records.
+        // XXX i#8245: If we add OFFLINE_FILE_TYPE_PHYSICAL_ADDR we can eliminate this.
         std::atomic<bool> has_v2p { false };
         virtual2physical_injector_t v2p;
         // Track the last output shard and chunk ordinal so we reset per-chunk v2p

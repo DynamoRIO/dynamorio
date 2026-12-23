@@ -2156,7 +2156,11 @@ test_v2p()
             { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PAGE_SIZE, { PAGE_SZ } },
               true,
               { true } },
-            // Chunk 0 (7 v2p + 2 time/cpu + 2 instr + 1 read + 1 footer = 13 -> 18).
+            // Chunk 0 (2 time/cpu + 7 v2p + 2 instr + 1 read + 1 footer = 13 -> 18).
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP, { 100 } },
+              true,
+              { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID, { 0 } }, true, { true } },
             { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS, { PA_PC } },
               true,
               { true } },
@@ -2180,10 +2184,6 @@ test_v2p()
             { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VIRTUAL_ADDRESS, { VA_DROP } },
               true,
               { true } },
-            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP, { 100 } },
-              true,
-              { true } },
-            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID, { 0 } }, true, { true } },
             { { TRACE_TYPE_ENCODING, 2, { ENC_A } }, true, { true } },
             { { TRACE_TYPE_INSTR, 2, { VA_PC } }, true, { true } },
             { { TRACE_TYPE_READ, 4, { VA_LOAD } }, true, { true } },
@@ -2283,9 +2283,9 @@ test_v2p()
             return false;
     }
 
-    // 2. trim_filter removing v2p markers within chunk 0 (no new chunk opened):
-    // unchanged trimmed duplicate is not re-emitted; remapped and never-emitted
-    // pages are re-emitted on their first kept reference.
+    // 2. trim_filter removing a prefix containing all initial v2p markers within
+    // chunk 0 (no new chunk opened): trimmed markers (including a remap and an
+    // unavailable page) are re-emitted on their first kept reference.
     {
         std::vector<test_case_t> entries = {
             { { TRACE_TYPE_HEADER, 0, { 0x1 } }, true, { true } },
@@ -2302,7 +2302,99 @@ test_v2p()
             { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PAGE_SIZE, { PAGE_SZ } },
               true,
               { true } },
-            // Header v2p markers are kept by trim_filter.
+            // Trimmed prefix (timestamp 100 < 200).
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP, { 100 } },
+              true,
+              { false } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID, { 0 } }, true, { false } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS, { PA_PC } },
+              true,
+              { false } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VIRTUAL_ADDRESS, { VA_PC } },
+              true,
+              { false } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS, { PA_LOAD } },
+              true,
+              { false } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VIRTUAL_ADDRESS, { VA_LOAD } },
+              true,
+              { false } },
+            // Remap VA_LOAD -> PA_LOAD2 inside trimmed prefix.
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS, { PA_LOAD2 } },
+              true,
+              { false } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VIRTUAL_ADDRESS, { VA_LOAD } },
+              true,
+              { false } },
+            { { TRACE_TYPE_MARKER,
+                TRACE_MARKER_TYPE_PHYSICAL_ADDRESS_NOT_AVAILABLE,
+                { VA_UNAVAIL } },
+              true,
+              { false } },
+            { { TRACE_TYPE_INSTR, 2, { VA_PC } }, true, { false } },
+            // Kept region (timestamp 200 >= 200), still in chunk 0.
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP, { 200 } },
+              true,
+              { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID, { 0 } }, true, { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS, { PA_PC + 2 } },
+              false,
+              { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VIRTUAL_ADDRESS, { VA_PC + 2 } },
+              false,
+              { true } },
+            { { TRACE_TYPE_INSTR, 2, { VA_PC + 2 } }, true, { true } },
+            // VA_LOAD was remapped while trimmed: must emit PA_LOAD2.
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS, { PA_LOAD2 } },
+              false,
+              { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VIRTUAL_ADDRESS, { VA_LOAD } },
+              false,
+              { true } },
+            { { TRACE_TYPE_READ, 4, { VA_LOAD } }, true, { true } },
+            { { TRACE_TYPE_MARKER,
+                TRACE_MARKER_TYPE_PHYSICAL_ADDRESS_NOT_AVAILABLE,
+                { VA_UNAVAIL } },
+              false,
+              { true } },
+            { { TRACE_TYPE_READ, 4, { VA_UNAVAIL } }, true, { true } },
+            // Second access to VA_PC page: no duplicate.
+            { { TRACE_TYPE_INSTR, 2, { VA_PC + 4 } }, true, { true } },
+            { { TRACE_TYPE_THREAD_EXIT, 0, { TID } }, true, { true } },
+            { { TRACE_TYPE_FOOTER, 0, { 0xa2 } }, true, { true } },
+        };
+        std::vector<std::unique_ptr<record_filter_func_t>> filters;
+        filters.emplace_back(new trim_filter_t(/*trim_before_timestamp=*/200));
+        auto record_filter = std::unique_ptr<test_record_filter_t>(
+            new test_record_filter_t(std::move(filters), 0, /*write_archive=*/true));
+        if (!process_entries_and_check_result(record_filter.get(), entries, 0).empty())
+            return false;
+    }
+
+    // 3. kernel_filter removing a mid-chunk region after earlier v2p markers were
+    // already emitted: unchanged filtered duplicate is not re-emitted; remapped and
+    // never-emitted pages are re-emitted on their next kept reference.
+    {
+        std::vector<test_case_t> entries = {
+            { { TRACE_TYPE_HEADER, 0, { 0x1 } }, true, { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VERSION, { 0x2 } }, true, { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_FILETYPE, { 0 } }, true, { true } },
+            { { TRACE_TYPE_THREAD, 0, { TID } }, true, { true } },
+            { { TRACE_TYPE_PID, 0, { 0x6 } }, true, { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CACHE_LINE_SIZE, { 64 } },
+              true,
+              { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CHUNK_INSTR_COUNT, { 10 } },
+              true,
+              { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PAGE_SIZE, { PAGE_SZ } },
+              true,
+              { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP, { 100 } },
+              true,
+              { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID, { 0 } }, true, { true } },
+            // Initial kept user-space v2p markers and accesses.
             { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS, { PA_PC } },
               true,
               { true } },
@@ -2315,11 +2407,12 @@ test_v2p()
             { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VIRTUAL_ADDRESS, { VA_LOAD } },
               true,
               { true } },
-            // Trimmed region (timestamp 100 < 200).
-            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP, { 100 } },
+            { { TRACE_TYPE_INSTR, 2, { VA_PC } }, true, { true } },
+            { { TRACE_TYPE_READ, 4, { VA_LOAD } }, true, { true } },
+            // Filtered kernel region in the same chunk.
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CONTEXT_SWITCH_START, { 1 } },
               true,
               { false } },
-            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID, { 0 } }, true, { false } },
             // Unchanged duplicate of VA_PC -> PA_PC.
             { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS, { PA_PC } },
               true,
@@ -2327,14 +2420,14 @@ test_v2p()
             { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VIRTUAL_ADDRESS, { VA_PC } },
               true,
               { false } },
-            // Remap VA_LOAD -> PA_LOAD2 inside trimmed region.
+            // Remap VA_LOAD -> PA_LOAD2 inside filtered region.
             { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS, { PA_LOAD2 } },
               true,
               { false } },
             { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VIRTUAL_ADDRESS, { VA_LOAD } },
               true,
               { false } },
-            // First-seen VA_NEW and VA_UNAVAIL inside trimmed region.
+            // First-seen VA_NEW and VA_UNAVAIL inside filtered region.
             { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS, { PA_NEW } },
               true,
               { false } },
@@ -2347,14 +2440,13 @@ test_v2p()
               true,
               { false } },
             { { TRACE_TYPE_INSTR, 2, { VA_NEW } }, true, { false } },
-            // Kept region (timestamp 200 >= 200), still in chunk 0.
-            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP, { 200 } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CONTEXT_SWITCH_END, { 1 } },
               true,
-              { true } },
-            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID, { 0 } }, true, { true } },
-            // VA_PC already marked with unchanged mapping in header: no repeat.
-            { { TRACE_TYPE_INSTR, 2, { VA_PC } }, true, { true } },
-            // VA_LOAD was remapped while trimmed: must emit PA_LOAD2.
+              { false } },
+            // Back to kept user space, still in chunk 0.
+            // VA_PC already marked with unchanged mapping in this chunk: no repeat.
+            { { TRACE_TYPE_INSTR, 2, { VA_PC + 2 } }, true, { true } },
+            // VA_LOAD was remapped while filtered: must emit PA_LOAD2.
             { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS, { PA_LOAD2 } },
               false,
               { true } },
@@ -2382,14 +2474,14 @@ test_v2p()
             { { TRACE_TYPE_FOOTER, 0, { 0xa2 } }, true, { true } },
         };
         std::vector<std::unique_ptr<record_filter_func_t>> filters;
-        filters.emplace_back(new trim_filter_t(/*trim_before_timestamp=*/200));
+        filters.emplace_back(new kernel_filter_t());
         auto record_filter = std::unique_ptr<test_record_filter_t>(
             new test_record_filter_t(std::move(filters), 0, /*write_archive=*/true));
         if (!process_entries_and_check_result(record_filter.get(), entries, 0).empty())
             return false;
     }
 
-    // 3. type_filter explicitly removing all v2p marker types from archive output:
+    // 4. type_filter explicitly removing all v2p marker types from archive output:
     // succeeds without re-emitting them.
     {
         std::vector<test_case_t> entries = {
@@ -2407,6 +2499,10 @@ test_v2p()
             { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PAGE_SIZE, { PAGE_SZ } },
               true,
               { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP, { 100 } },
+              true,
+              { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID, { 0 } }, true, { true } },
             { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS, { PA_PC } },
               true,
               { false } },
@@ -2418,10 +2514,6 @@ test_v2p()
                 { VA_UNAVAIL } },
               true,
               { false } },
-            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP, { 100 } },
-              true,
-              { true } },
-            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID, { 0 } }, true, { true } },
             { { TRACE_TYPE_INSTR, 2, { VA_PC } }, true, { true } },
             { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CHUNK_FOOTER, { 0 } },
               false,
@@ -2459,7 +2551,111 @@ test_v2p()
             return false;
     }
 
-    // 4. Core-sharded migration of an input across two shards repeats v2p markers
+    // 5. type_filter removing v2p markers with stop_timestamp != 0: markers must not
+    // be re-emitted before stop_timestamp, and mappings seen during warmup must be
+    // emitted on first use after FILTER_ENDPOINT (and across subsequent chunks).
+    {
+        std::vector<test_case_t> entries = {
+            { { TRACE_TYPE_HEADER, 0, { 0x1 } }, true, { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VERSION, { 0x2 } }, true, { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_FILETYPE, { 0 } }, true, { false } },
+            { { TRACE_TYPE_MARKER,
+                TRACE_MARKER_TYPE_FILETYPE,
+                { OFFLINE_FILE_TYPE_BIMODAL_FILTERED_WARMUP } },
+              false,
+              { true } },
+            { { TRACE_TYPE_THREAD, 0, { TID } }, true, { true } },
+            { { TRACE_TYPE_PID, 0, { 0x6 } }, true, { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CACHE_LINE_SIZE, { 64 } },
+              true,
+              { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CHUNK_INSTR_COUNT, { 2 } },
+              true,
+              { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PAGE_SIZE, { PAGE_SZ } },
+              true,
+              { true } },
+            // Before stop_timestamp (200): v2p markers are stripped and not re-emitted.
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP, { 100 } },
+              true,
+              { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID, { 0 } }, true, { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS, { PA_PC } },
+              true,
+              { false } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VIRTUAL_ADDRESS, { VA_PC } },
+              true,
+              { false } },
+            { { TRACE_TYPE_MARKER,
+                TRACE_MARKER_TYPE_PHYSICAL_ADDRESS_NOT_AVAILABLE,
+                { VA_UNAVAIL } },
+              true,
+              { false } },
+            { { TRACE_TYPE_INSTR, 2, { VA_PC } }, true, { true } },
+            { { TRACE_TYPE_READ, 4, { VA_UNAVAIL } }, true, { true } },
+            // At stop_timestamp (200): filtering stops; remembered mappings are emitted
+            // on first reference after FILTER_ENDPOINT.
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_FILTER_ENDPOINT, { 0 } },
+              false,
+              { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP, { 200 } },
+              true,
+              { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID, { 0 } }, true, { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS, { PA_PC + 4 } },
+              false,
+              { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VIRTUAL_ADDRESS, { VA_PC + 4 } },
+              false,
+              { true } },
+            { { TRACE_TYPE_INSTR, 2, { VA_PC + 4 } }, true, { true } },
+            // Chunk 1: repeats v2p markers normally after stop_timestamp.
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CHUNK_FOOTER, { 0 } },
+              false,
+              { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_RECORD_ORDINAL, { 16 } },
+              false,
+              { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP, { 200 } },
+              false,
+              { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID, { 0 } }, false, { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS, { PA_PC + 6 } },
+              false,
+              { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VIRTUAL_ADDRESS, { VA_PC + 6 } },
+              false,
+              { true } },
+            { { TRACE_TYPE_INSTR, 2, { VA_PC + 6 } }, true, { true } },
+            { { TRACE_TYPE_MARKER,
+                TRACE_MARKER_TYPE_PHYSICAL_ADDRESS_NOT_AVAILABLE,
+                { VA_UNAVAIL } },
+              false,
+              { true } },
+            { { TRACE_TYPE_READ, 4, { VA_UNAVAIL } }, true, { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS, { PA_NEW } },
+              true,
+              { true } },
+            { { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VIRTUAL_ADDRESS, { VA_NEW } },
+              true,
+              { true } },
+            { { TRACE_TYPE_READ, 4, { VA_NEW } }, true, { true } },
+            { { TRACE_TYPE_FOOTER, 0, { 0xa2 } }, true, { true } },
+        };
+        std::vector<std::unique_ptr<record_filter_func_t>> filters;
+        filters.emplace_back(
+            new type_filter_t({},
+                              { TRACE_MARKER_TYPE_PHYSICAL_ADDRESS,
+                                TRACE_MARKER_TYPE_PHYSICAL_ADDRESS_NOT_AVAILABLE,
+                                TRACE_MARKER_TYPE_VIRTUAL_ADDRESS }));
+        auto record_filter = std::unique_ptr<test_record_filter_t>(
+            new test_record_filter_t(std::move(filters), /*last_timestamp=*/200,
+                                     /*write_archive=*/true));
+        if (!process_entries_and_check_result(record_filter.get(), entries, 0).empty())
+            return false;
+    }
+
+    // 6. Core-sharded migration of an input across two shards repeats v2p markers
     // on the destination shard.
     {
         class multi_shard_stream_t : public local_stream_t {
@@ -2542,10 +2738,10 @@ test_v2p()
             { TRACE_TYPE_THREAD, 0, { TID } },
             { TRACE_TYPE_PID, 0, { 0x6 } },
             { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PAGE_SIZE, { PAGE_SZ } },
-            { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS, { PA_PC } },
-            { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VIRTUAL_ADDRESS, { VA_PC } },
             { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP, { 100 } },
             { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID, { 0 } },
+            { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS, { PA_PC } },
+            { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VIRTUAL_ADDRESS, { VA_PC } },
             { TRACE_TYPE_INSTR, 2, { VA_PC } },
         };
         for (const auto &e : core0_in)

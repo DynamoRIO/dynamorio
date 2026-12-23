@@ -205,19 +205,17 @@ record_filter_t::record_filter_t(
     UNUSED(verbosity_);
     UNUSED(output_prefix_);
     // Without a filetype flag for physical address markers (XXX i#8245), detect
-    // when a type_filter_t strips them for the whole trace so we do not re-emit
-    // markers the user explicitly removed.
-    if (stop_timestamp_ == 0) {
-        for (const auto &f : filters_) {
-            auto *tf = dynamic_cast<type_filter_t *>(f.get());
-            if (tf != nullptr &&
-                (tf->removes_marker_type(TRACE_MARKER_TYPE_PHYSICAL_ADDRESS) ||
-                 tf->removes_marker_type(
-                     TRACE_MARKER_TYPE_PHYSICAL_ADDRESS_NOT_AVAILABLE) ||
-                 tf->removes_marker_type(TRACE_MARKER_TYPE_VIRTUAL_ADDRESS))) {
-                removing_v2p_ = true;
-                break;
-            }
+    // when a type_filter_t strips them so we do not re-emit markers the user
+    // explicitly removed (for the whole trace when stop_timestamp_ == 0, or while
+    // filtering is enabled before stop_timestamp_).
+    for (const auto &f : filters_) {
+        auto *tf = dynamic_cast<type_filter_t *>(f.get());
+        if (tf != nullptr &&
+            (tf->removes_marker_type(TRACE_MARKER_TYPE_PHYSICAL_ADDRESS) ||
+             tf->removes_marker_type(TRACE_MARKER_TYPE_PHYSICAL_ADDRESS_NOT_AVAILABLE) ||
+             tf->removes_marker_type(TRACE_MARKER_TYPE_VIRTUAL_ADDRESS))) {
+            removing_v2p_ = true;
+            break;
         }
     }
 }
@@ -640,7 +638,7 @@ std::string
 record_filter_t::process_v2p(per_shard_t *per_shard, const trace_entry_t &entry,
                              bool output)
 {
-    if (removing_v2p_ || per_shard->per_input == nullptr)
+    if ((removing_v2p_ && stop_timestamp_ == 0) || per_shard->per_input == nullptr)
         return "";
     const bool is_page_size =
         entry.type == TRACE_TYPE_MARKER && entry.size == TRACE_MARKER_TYPE_PAGE_SIZE;
@@ -648,8 +646,11 @@ record_filter_t::process_v2p(per_shard_t *per_shard, const trace_entry_t &entry,
         (entry.size == TRACE_MARKER_TYPE_PHYSICAL_ADDRESS ||
          entry.size == TRACE_MARKER_TYPE_PHYSICAL_ADDRESS_NOT_AVAILABLE ||
          entry.size == TRACE_MARKER_TYPE_VIRTUAL_ADDRESS);
-    const bool is_addr =
-        output && type_has_address(static_cast<trace_type_t>(entry.type));
+    // When type_filter_t strips v2p markers with stop_timestamp_ != 0, still track
+    // filtered markers while enabled so mappings are available after FILTER_ENDPOINT,
+    // without re-emitting them before stop_timestamp_.
+    const bool is_addr = output && !(removing_v2p_ && per_shard->enabled) &&
+        type_has_address(static_cast<trace_type_t>(entry.type));
     if (!is_page_size && !is_v2p_marker && !is_addr)
         return "";
     per_input_t *per_input = per_shard->per_input;
@@ -661,6 +662,8 @@ record_filter_t::process_v2p(per_shard_t *per_shard, const trace_entry_t &entry,
     if (is_v2p_marker)
         per_input->has_v2p.store(true, std::memory_order_release);
 
+    // Keep v2p state per input so we reuse virtual2physical_injector_t directly
+    // without cross-core contention and keep distinct process address spaces isolated.
     if (per_input->last_v2p_shard == nullptr) {
         per_input->last_v2p_shard = per_shard;
         per_input->last_v2p_chunk_ordinal = per_shard->chunk_ordinal;
