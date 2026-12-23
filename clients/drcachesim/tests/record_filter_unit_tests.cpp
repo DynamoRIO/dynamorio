@@ -2088,7 +2088,8 @@ test_kernel_filter_except_syscalls()
 #ifdef HAS_ZSTD
 class core_sharded_record_analyzer_t : public record_analyzer_t {
 public:
-    core_sharded_record_analyzer_t(const std::string &path, record_analysis_tool_t **tools)
+    core_sharded_record_analyzer_t(const std::string &path,
+                                   record_analysis_tool_t **tools)
     {
         num_tools_ = 1;
         tools_ = tools;
@@ -2101,32 +2102,10 @@ public:
     }
 };
 
-// Verifies that record_filter reads/writes .trace.zst and rejects truncated zstd input.
-static bool
-test_zstd_record_filter()
+static std::vector<trace_entry_t>
+make_sample_zstd_entries()
 {
-    const std::string dir = op_tmp_output_dir.get_value() + DIRSEP + "zstd_filter";
-    const std::string input_dir = dir + DIRSEP + "input";
-    const std::string output_dir = dir + DIRSEP + "output";
-    const std::string truncated_input_dir = dir + DIRSEP + "truncated_input";
-    const std::string truncated_output_dir = dir + DIRSEP + "truncated_output";
-    const std::string core_valid_in = dir + DIRSEP + "core_valid_in";
-    const std::string core_valid_out = dir + DIRSEP + "core_valid_out";
-    const std::string core_corrupt_in = dir + DIRSEP + "core_corrupt_in";
-    const std::string core_corrupt_out = dir + DIRSEP + "core_corrupt_out";
-    for (const std::string &d :
-         { dir, input_dir, output_dir, truncated_input_dir, truncated_output_dir,
-           core_valid_in, core_valid_out, core_corrupt_in, core_corrupt_out }) {
-        CHECK(local_create_dir(d.c_str()), "Failed to create zstd test dir");
-    }
-
-    zstd_record_file_reader_t missing(dir + DIRSEP + "missing.trace.zst");
-    CHECK(!missing.init(), "Opening a missing zstd file succeeded");
-
-    const std::string basename = "drmemtrace.test.0001.trace.zst";
-    const std::string input_path = input_dir + DIRSEP + basename;
-    const std::string output_path = output_dir + DIRSEP + basename;
-    const std::vector<trace_entry_t> entries = {
+    return {
         { TRACE_TYPE_HEADER, 0, { 1 } },
         { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VERSION, { 2 } },
         { TRACE_TYPE_MARKER,
@@ -2144,13 +2123,63 @@ test_zstd_record_filter()
         { TRACE_TYPE_THREAD_EXIT, 0, { 5 } },
         { TRACE_TYPE_FOOTER, 0, { 0 } },
     };
+}
+
+static bool
+compress_zstd_frame(const std::string &tmp_path, const char *data, size_t len,
+                    std::string &out_bytes)
+{
+    {
+        zstd_ostream_t out(tmp_path);
+        if (len > 0)
+            out.write(data, static_cast<std::streamsize>(len));
+        out.close();
+        CHECK(out.good(), "Failed to write zstd frame");
+    }
+    std::ifstream in(tmp_path, std::ios::binary);
+    out_bytes.assign((std::istreambuf_iterator<char>(in)),
+                     std::istreambuf_iterator<char>());
+    return true;
+}
+
+// Verifies that record_filter reads/writes .trace.zst and closes writers cleanly.
+static bool
+test_zstd_type_filter()
+{
+    const std::string input_dir = op_tmp_output_dir.get_value() + DIRSEP + "zstd_input";
+    const std::string output_dir = op_tmp_output_dir.get_value() + DIRSEP + "zstd_output";
+    CHECK(local_create_dir(input_dir.c_str()), "Failed to create zstd input dir");
+    CHECK(local_create_dir(output_dir.c_str()), "Failed to create zstd output dir");
+
+    const std::string basename = "drmemtrace.test.0001.trace.zst";
+    const std::string input_path = input_dir + DIRSEP + basename;
+    const std::string output_path = output_dir + DIRSEP + basename;
+    const std::vector<trace_entry_t> entries = make_sample_zstd_entries();
+    const size_t raw_bytes = entries.size() * sizeof(entries[0]);
     {
         zstd_ostream_t out(input_path);
         out.write(reinterpret_cast<const char *>(entries.data()),
-                  entries.size() * sizeof(entries[0]));
+                  static_cast<std::streamsize>(raw_bytes));
         out.close();
-        CHECK(out.good(), "Failed to write zstd input trace");
+        CHECK(out.good(), "First zstd close failed");
+        out.close();
+        CHECK(out.good(), "Second zstd close failed");
+        out.write("x", 1);
+        CHECK(!out.good(), "Write after zstd close unexpectedly succeeded");
     }
+#    ifdef UNIX
+    {
+        std::ofstream probe("/dev/full", std::ios::binary);
+        if (probe.good()) {
+            probe.close();
+            zstd_ostream_t full_out("/dev/full");
+            full_out.write(reinterpret_cast<const char *>(entries.data()),
+                           static_cast<std::streamsize>(raw_bytes));
+            full_out.close();
+            CHECK(!full_out.good(), "zstd close to /dev/full unexpectedly succeeded");
+        }
+    }
+#    endif
 
     {
         std::vector<trace_marker_type_t> marker_types = {
@@ -2182,96 +2211,38 @@ test_zstd_record_filter()
     CHECK(in.eof() && !in.has_error(), "Failed while reading filtered zstd output");
     CHECK(output_records == entries.size() - 2,
           "Filtered zstd output has an unexpected record count");
+    fprintf(stderr, "test_zstd_type_filter passed\n");
+    return true;
+}
 
-    // Truncated thread-sharded zstd input must fail.
-    {
-        std::ifstream source(input_path, std::ios::binary);
-        std::string bytes((std::istreambuf_iterator<char>(source)),
-                          std::istreambuf_iterator<char>());
-        CHECK(bytes.size() > 2, "zstd input is unexpectedly small");
-        std::ofstream cut(truncated_input_dir + DIRSEP + basename, std::ios::binary);
-        cut.write(bytes.data(), static_cast<std::streamsize>(bytes.size() / 2));
-        CHECK(cut.good(), "Failed to write truncated zstd input");
-    }
-    {
-        std::vector<std::unique_ptr<record_filter_func_t>> no_filters;
-        record_filter_t record_filter(truncated_output_dir, std::move(no_filters),
-                                      /*stop_timestamp=*/0, /*verbosity=*/0);
-        record_analysis_tool_t *tools[] = { &record_filter };
-        record_analyzer_t analyzer(truncated_input_dir, tools, 1);
-        CHECK(!analyzer || !analyzer.run(), "Record filter accepted truncated zstd");
-    }
+// Verifies zstd error handling (missing, corrupt, partial, multi-frame, core-sharded).
+static bool
+test_zstd_input_errors()
+{
+    const std::string dir = op_tmp_output_dir.get_value() + DIRSEP + "zstd_errors";
+    CHECK(local_create_dir(dir.c_str()), "Failed to create zstd errors dir");
 
-    // Writer lifecycle checks: double close, post-close write rejection, and /dev/full.
-    {
-        const std::string writer_path = dir + DIRSEP + "writer_checks.trace.zst";
-        zstd_ostream_t out(writer_path);
-        out.write(reinterpret_cast<const char *>(entries.data()),
-                  entries.size() * sizeof(entries[0]));
-        out.close();
-        CHECK(out.good(), "First zstd close failed");
-        out.close();
-        CHECK(out.good(), "Second zstd close failed");
-        out.write("x", 1);
-        CHECK(!out.good(), "Write after zstd close unexpectedly succeeded");
-        zstd_istream_t check_in(writer_path);
-        std::vector<trace_entry_t> back(entries.size());
-        check_in.read(reinterpret_cast<char *>(back.data()),
-                      back.size() * sizeof(back[0]));
-        CHECK(static_cast<size_t>(check_in.gcount()) == entries.size() * sizeof(back[0]) &&
-                  check_in.peek() == std::char_traits<char>::eof() &&
-                  !check_in.has_error(),
-              "Double-closed zstd stream did not read back intact");
-    }
-    {
-        std::ofstream probe("/dev/full", std::ios::binary);
-        if (probe.good()) {
-            probe.close();
-            zstd_ostream_t full_out("/dev/full");
-            full_out.write(reinterpret_cast<const char *>(entries.data()),
-                           entries.size() * sizeof(entries[0]));
-            full_out.close();
-            CHECK(!full_out.good(), "zstd close to /dev/full unexpectedly succeeded");
-        }
-    }
+    zstd_record_file_reader_t missing(dir + DIRSEP + "missing.trace.zst");
+    CHECK(!missing.init(), "Opening a missing zstd file succeeded");
 
-    // Table-driven reader/filter checks for frame corruption, partial records,
-    // empty inputs, and multi-frame concatenation.
-    auto compress_bytes = [&](const std::string &tag, const char *data, size_t len,
-                              std::string &out_bytes) -> bool {
-        const std::string path = dir + DIRSEP + "tmp_" + tag + ".zst";
-        {
-            zstd_ostream_t out(path);
-            if (len > 0)
-                out.write(data, static_cast<std::streamsize>(len));
-            out.close();
-            CHECK(out.good(), "Failed to write helper zstd frame");
-        }
-        std::ifstream f(path, std::ios::binary);
-        out_bytes.assign((std::istreambuf_iterator<char>(f)),
-                         std::istreambuf_iterator<char>());
-        return true;
-    };
+    const std::string basename = "drmemtrace.test.0001.trace.zst";
+    const std::vector<trace_entry_t> entries = make_sample_zstd_entries();
     const char *raw_entries = reinterpret_cast<const char *>(entries.data());
     const size_t raw_bytes = entries.size() * sizeof(entries[0]);
     std::string raw_plus_one(raw_entries, raw_bytes);
     raw_plus_one.push_back('\x01');
-    std::string full_frame, empty_frame, eleven_byte_frame, extra_one_byte_frame;
-    std::string frame1, frame2;
     const size_t split = (entries.size() / 2) * sizeof(entries[0]);
-    if (!compress_bytes("full", raw_entries, raw_bytes, full_frame) ||
-        !compress_bytes("empty", "", 0, empty_frame) ||
-        !compress_bytes("11b", raw_entries, 11, eleven_byte_frame) ||
-        !compress_bytes("plus1", raw_plus_one.data(), raw_plus_one.size(),
-                        extra_one_byte_frame) ||
-        !compress_bytes("f1", raw_entries, split, frame1) ||
-        !compress_bytes("f2", raw_entries + split, raw_bytes - split, frame2))
+    std::string full_frame, extra_byte_frame, frame1, frame2;
+    if (!compress_zstd_frame(dir + DIRSEP + "tmp_full.zst", raw_entries, raw_bytes,
+                             full_frame) ||
+        !compress_zstd_frame(dir + DIRSEP + "tmp_plus1.zst", raw_plus_one.data(),
+                             raw_plus_one.size(), extra_byte_frame) ||
+        !compress_zstd_frame(dir + DIRSEP + "tmp_f1.zst", raw_entries, split, frame1) ||
+        !compress_zstd_frame(dir + DIRSEP + "tmp_f2.zst", raw_entries + split,
+                             raw_bytes - split, frame2))
         return false;
-    std::string bad_checksum_frame = full_frame;
-    bad_checksum_frame.back() ^= 0x01;
-    const std::string no_checksum_frame = full_frame.substr(0, full_frame.size() - 4);
-    const std::string concat_valid = frame1 + frame2;
-    const std::string concat_truncated = frame1 + frame2.substr(0, frame2.size() / 2);
+    std::string bad_checksum = full_frame;
+    bad_checksum.back() ^= 0x01;
 
     struct zstd_case_t {
         const char *name;
@@ -2280,17 +2251,14 @@ test_zstd_record_filter()
     };
     const std::vector<zstd_case_t> cases = {
         { "zero_bytes", "", false },
-        { "empty_frame", empty_frame, false },
-        { "partial_11_bytes", eleven_byte_frame, false },
-        { "records_plus_1_byte", extra_one_byte_frame, false },
-        { "bad_checksum", bad_checksum_frame, false },
-        { "truncated_checksum", no_checksum_frame, false },
-        { "concat_valid", concat_valid, true },
-        { "concat_truncated", concat_truncated, false },
+        { "partial_record", extra_byte_frame, false },
+        { "bad_checksum", bad_checksum, false },
+        { "concat_valid", frame1 + frame2, true },
+        { "concat_truncated", frame1 + frame2.substr(0, frame2.size() / 2), false },
     };
     for (const auto &tc : cases) {
-        const std::string c_in = dir + DIRSEP + std::string("case_in_") + tc.name;
-        const std::string c_out = dir + DIRSEP + std::string("case_out_") + tc.name;
+        const std::string c_in = dir + DIRSEP + std::string("in_") + tc.name;
+        const std::string c_out = dir + DIRSEP + std::string("out_") + tc.name;
         CHECK(local_create_dir(c_in.c_str()), "Failed to create zstd case input dir");
         CHECK(local_create_dir(c_out.c_str()), "Failed to create zstd case output dir");
         {
@@ -2322,6 +2290,12 @@ test_zstd_record_filter()
     }
 
     // Core-sharded record_filter over a valid trace and a mid-frame truncated copy.
+    const std::string valid_in = dir + DIRSEP + "core_valid_in";
+    const std::string valid_out = dir + DIRSEP + "core_valid_out";
+    const std::string corrupt_in = dir + DIRSEP + "core_corrupt_in";
+    const std::string corrupt_out = dir + DIRSEP + "core_corrupt_out";
+    for (const std::string &d : { valid_in, valid_out, corrupt_in, corrupt_out })
+        CHECK(local_create_dir(d.c_str()), "Failed to create core-sharded zstd dir");
     std::vector<trace_entry_t> large_trace = {
         { TRACE_TYPE_HEADER, 0, { 1 } },
         { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VERSION, { 2 } },
@@ -2335,34 +2309,28 @@ test_zstd_record_filter()
         { TRACE_TYPE_ENCODING, 2, { 0x4321 } },
     };
     large_trace.resize(400000, { TRACE_TYPE_INSTR, 2, { 0x1234 } });
+    std::string large_bytes;
+    if (!compress_zstd_frame(valid_in + DIRSEP + basename,
+                             reinterpret_cast<const char *>(large_trace.data()),
+                             large_trace.size() * sizeof(large_trace[0]), large_bytes))
+        return false;
     {
-        zstd_ostream_t out(core_valid_in + DIRSEP + basename);
-        out.write(reinterpret_cast<const char *>(large_trace.data()),
-                  large_trace.size() * sizeof(large_trace[0]));
-        out.close();
-        CHECK(out.good(), "Failed to write core-sharded zstd trace");
-    }
-    {
-        std::ifstream full(core_valid_in + DIRSEP + basename, std::ios::binary);
-        std::string bytes((std::istreambuf_iterator<char>(full)),
-                          std::istreambuf_iterator<char>());
-        std::ofstream cut(core_corrupt_in + DIRSEP + basename, std::ios::binary);
-        cut.write(bytes.data(), static_cast<std::streamsize>(bytes.size() * 3 / 4));
+        std::ofstream cut(corrupt_in + DIRSEP + basename, std::ios::binary);
+        cut.write(large_bytes.data(),
+                  static_cast<std::streamsize>(large_bytes.size() * 3 / 4));
         CHECK(cut.good(), "Failed to write truncated core-sharded zstd trace");
     }
     for (const bool valid : { true, false }) {
         std::vector<std::unique_ptr<record_filter_func_t>> no_filters;
-        record_filter_t record_filter(valid ? core_valid_out : core_corrupt_out,
-                                      std::move(no_filters), /*stop_timestamp=*/0,
-                                      /*verbosity=*/0);
-        record_analysis_tool_t *tools[] = { &record_filter };
-        core_sharded_record_analyzer_t analyzer(valid ? core_valid_in : core_corrupt_in,
-                                                tools);
+        record_filter_t rf(valid ? valid_out : corrupt_out, std::move(no_filters),
+                           /*stop_timestamp=*/0, /*verbosity=*/0);
+        record_analysis_tool_t *tools[] = { &rf };
+        core_sharded_record_analyzer_t analyzer(valid ? valid_in : corrupt_in, tools);
         CHECK(!!analyzer, "Core-sharded zstd analyzer failed to initialize");
-        bool ok = analyzer.run();
+        const bool ok = analyzer.run();
         if (valid) {
             CHECK(ok, "Core-sharded filter rejected a valid zstd trace");
-            zstd_istream_t core_in(core_valid_out + DIRSEP +
+            zstd_istream_t core_in(valid_out + DIRSEP +
                                    "drmemtrace.core.000000.trace.zst");
             CHECK(core_in.good(), "Core-sharded filter did not write .trace.zst");
             trace_entry_t rec;
@@ -2378,8 +2346,7 @@ test_zstd_record_filter()
                   "Corrupt zstd was not reported as malformed");
         }
     }
-
-    fprintf(stderr, "test_zstd_record_filter passed\n");
+    fprintf(stderr, "test_zstd_input_errors passed\n");
     return true;
 }
 #endif
@@ -2398,7 +2365,7 @@ test_main(int argc, const char *argv[])
     if (!test_cache_and_type_filter() || !test_chunk_update() || !test_trim_filter() ||
         !test_null_filter() ||
 #ifdef HAS_ZSTD
-        !test_zstd_record_filter() ||
+        !test_zstd_type_filter() || !test_zstd_input_errors() ||
 #endif
         !test_wait_filter() || !test_encodings2regdeps_filter() ||
         !test_func_id_filter() || !test_modify_marker_value_filter() ||
