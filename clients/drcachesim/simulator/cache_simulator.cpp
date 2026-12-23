@@ -103,6 +103,7 @@ cache_simulator_t::cache_simulator_t(const cache_simulator_knobs_t &knobs,
     , knobs_(knobs)
     , l1_icaches_(NULL)
     , l1_dcaches_(NULL)
+    , snooped_caches_(NULL)
     , custom_prefetcher_factory_(custom_prefetcher_factory)
     , is_warmed_up_(false)
 {
