@@ -153,9 +153,6 @@ _tmain(int argc, const TCHAR *targv[])
     std::string error = raw2trace.do_conversion();
     if (!error.empty())
         FATAL_ERROR("Conversion failed: %s", error.c_str());
-    error = dir.finish_output_files();
-    if (!error.empty())
-        FATAL_ERROR("Conversion failed: %s", error.c_str());
 
     return 0;
 }

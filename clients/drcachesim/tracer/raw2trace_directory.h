@@ -78,10 +78,6 @@ public:
     initialize(const std::string &indir, const std::string &outdir,
                const std::string &compress = DEFAULT_TRACE_COMPRESSION_TYPE,
                const std::string &syscall_template_file = "");
-    // Finalizes and flushes open output trace files, returning "" on success or
-    // an error message if any writer fails to flush or close.
-    std::string
-    finish_output_files();
     // Use this instead of initialize() to only read the funcion map file.
     // Returns "" on success or an error message on failure.
     // On success, pushes the parsed entries from the file into "entries".

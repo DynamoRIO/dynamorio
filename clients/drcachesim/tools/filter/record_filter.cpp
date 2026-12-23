@@ -484,17 +484,6 @@ record_filter_t::parallel_shard_exit(void *shard_data)
             return false;
         }
     }
-#ifdef HAS_ZSTD
-    if (per_shard->file_writer && ends_with(per_shard->output_path, ".zst")) {
-        auto *zstd_writer = static_cast<zstd_ostream_t *>(per_shard->file_writer.get());
-        zstd_writer->close();
-        if (!zstd_writer->good()) {
-            per_shard->error =
-                "Failed to finish zstd output file " + per_shard->output_path;
-            res = false;
-        }
-    }
-#endif
     // Destroy the writer since we do not need it anymore. This also makes sure
     // that data is written out to the file; curiously, a simple flush doesn't
     // do it.
