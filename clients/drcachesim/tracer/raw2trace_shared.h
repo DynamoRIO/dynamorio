@@ -547,7 +547,7 @@ public:
 
     // If no error, returns an empty string with entries to insert *before* "record"
     // appended to "translations_to_add" (will only append to "translations_to_add"
-    // after start_new_chunk() has been called).
+    // after start_new_chunk() or process_filtered_marker() has been called).
     // Must be passed the TRACE_MARKER_TYPE_PAGE_SIZE record in addition to all
     // TRACE_MARKER_TYPE_VIRTUAL_ADDRESS, TRACE_MARKER_TYPE_PHYSICAL_ADDRESS*,
     // and address-carrying records.
@@ -564,6 +564,13 @@ public:
     void
     start_new_chunk();
 
+    // Records a marker filtered out of the output stream: updates persistent
+    // mappings like process_record(), while leaving the page unmarked in the
+    // current chunk (and clearing an older entry if the mapping changed) and
+    // enabling repeating so a later emitted reference receives the marker.
+    std::string
+    process_filtered_marker(const trace_entry_t &record);
+
 protected:
     // We need to permanently remember the markers the tracer added.
     std::unordered_map<uint64_t, uint64_t> v2p_;
@@ -576,6 +583,9 @@ protected:
     static constexpr uint64_t NO_PHYS_SENTINEL = 1;
 
 private:
+    std::string
+    process_marker(const trace_entry_t &record, bool record_in_chunk);
+
     // We page-align, so 1 is a sentinel that will never appear otherwise.
     static constexpr uint64_t INVALID_PHYSICAL_PAGE = 1;
     uint64_t last_physical_page_ = INVALID_PHYSICAL_PAGE;
