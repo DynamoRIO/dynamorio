@@ -738,6 +738,203 @@ unit_test_tlb_lfu_four_way()
     tlb_lfu_test.access_and_check(addr_vec[ADDR_D], 3); //     A2 B2 C2 D1
 }
 
+// Policy wrapper that asserts every set_idx lies in [0, num_sets_) and records
+// calls so flush/invalidation indexing bugs cannot be masked by over-allocation.
+class set_index_checking_policy_t : public cache_replacement_policy_t {
+public:
+    set_index_checking_policy_t(int num_sets, int associativity)
+        : cache_replacement_policy_t(num_sets, associativity)
+        , inner_(num_sets, associativity)
+    {
+    }
+
+    void
+    access_update(int set_idx, int way, cache_access_outcome_t access_type) override
+    {
+        assert(set_idx >= 0 && set_idx < num_sets_);
+        access_calls.emplace_back(set_idx, way);
+        inner_.access_update(set_idx, way, access_type);
+    }
+
+    void
+    eviction_update(int set_idx, int way) override
+    {
+        assert(set_idx >= 0 && set_idx < num_sets_);
+        inner_.eviction_update(set_idx, way);
+    }
+
+    void
+    invalidation_update(int set_idx, int way) override
+    {
+        assert(set_idx >= 0 && set_idx < num_sets_);
+        invalidation_calls.emplace_back(set_idx, way);
+        inner_.invalidation_update(set_idx, way);
+    }
+
+    int
+    get_next_way_to_replace(int set_idx) const override
+    {
+        assert(set_idx >= 0 && set_idx < num_sets_);
+        return inner_.get_next_way_to_replace(set_idx);
+    }
+
+    std::string
+    get_name() const override
+    {
+        return "SET_INDEX_CHECK";
+    }
+
+    std::vector<std::pair<int, int>> access_calls;
+    std::vector<std::pair<int, int>> invalidation_calls;
+
+private:
+    policy_lru_t inner_;
+};
+
+static memref_t
+make_policy_memref(addr_t addr, trace_type_t type, size_t size = 1)
+{
+    memref_t ref = {};
+    if (type == TRACE_TYPE_DATA_FLUSH || type == TRACE_TYPE_INSTR_FLUSH) {
+        ref.flush.type = type;
+        ref.flush.addr = addr;
+        ref.flush.size = size;
+        ref.flush.pid = 1;
+        ref.flush.tid = 1;
+    } else {
+        ref.data.type = type;
+        ref.data.addr = addr;
+        ref.data.size = size;
+        ref.data.pid = 1;
+        ref.data.tid = 1;
+    }
+    return ref;
+}
+
+void
+unit_test_cache_flush_set_index()
+{
+    constexpr int LINE_SIZE = 64;
+
+    // Direct-mapped: 4 sets, 256 B total. block_idx == set_idx for every set.
+    {
+        constexpr int ASSOC = 1;
+        constexpr int NUM_SETS = 4;
+        constexpr int TOTAL_SIZE = NUM_SETS * ASSOC * LINE_SIZE;
+        auto *spy = new set_index_checking_policy_t(NUM_SETS, ASSOC);
+        cache_t cache("direct_mapped_flush_test");
+        assert(cache.init(ASSOC, LINE_SIZE, TOTAL_SIZE, nullptr,
+                          new cache_stats_t(LINE_SIZE, "", false, false),
+                          std::unique_ptr<cache_replacement_policy_t>(spy)));
+        cache.request(make_policy_memref(0 * LINE_SIZE, TRACE_TYPE_READ));
+        cache.request(make_policy_memref(3 * LINE_SIZE, TRACE_TYPE_READ));
+        // Flushing an absent line must not call invalidation_update().
+        cache.flush(make_policy_memref(2 * LINE_SIZE, TRACE_TYPE_DATA_FLUSH, LINE_SIZE));
+        assert(spy->invalidation_calls.empty());
+        // Flushing set 3 must report set_idx=3, way=0.
+        cache.flush(make_policy_memref(3 * LINE_SIZE, TRACE_TYPE_DATA_FLUSH, LINE_SIZE));
+        assert(spy->invalidation_calls.size() == 1);
+        assert(spy->invalidation_calls[0].first == 3);
+        assert(spy->invalidation_calls[0].second == 0);
+        delete cache.get_stats();
+    }
+
+    // Direct-mapped with real LRU policy: access, flush, and re-access cleanly.
+    {
+        constexpr int ASSOC = 1;
+        constexpr int NUM_SETS = 4;
+        constexpr int TOTAL_SIZE = NUM_SETS * ASSOC * LINE_SIZE;
+        auto *stats = new cache_stats_t(LINE_SIZE, "", false, false);
+        cache_t cache("direct_mapped_lru_flush_test");
+        assert(
+            cache.init(ASSOC, LINE_SIZE, TOTAL_SIZE, nullptr, stats,
+                       std::unique_ptr<policy_lru_t>(new policy_lru_t(NUM_SETS, ASSOC))));
+        cache.request(make_policy_memref(3 * LINE_SIZE, TRACE_TYPE_READ));
+        assert(stats->get_metric(metric_name_t::MISSES) == 1);
+        cache.flush(make_policy_memref(3 * LINE_SIZE, TRACE_TYPE_DATA_FLUSH, LINE_SIZE));
+        cache.request(make_policy_memref(3 * LINE_SIZE, TRACE_TYPE_READ));
+        assert(stats->get_metric(metric_name_t::MISSES) == 2);
+        delete stats;
+    }
+
+    // 4-way set-associative: 4 sets, 1024 B total.
+    // For set 1, compute_block_idx() returns 1 * 4 = 4 >= NUM_SETS (4), so passing
+    // block_idx to invalidation_update() goes out of bounds.
+    {
+        constexpr int ASSOC = 4;
+        constexpr int NUM_SETS = 4;
+        constexpr int TOTAL_SIZE = NUM_SETS * ASSOC * LINE_SIZE;
+        auto *spy = new set_index_checking_policy_t(NUM_SETS, ASSOC);
+        cache_t cache("four_way_flush_test");
+        assert(cache.init(ASSOC, LINE_SIZE, TOTAL_SIZE, nullptr,
+                          new cache_stats_t(LINE_SIZE, "", false, false),
+                          std::unique_ptr<cache_replacement_policy_t>(spy)));
+        cache.request(make_policy_memref(1 * LINE_SIZE, TRACE_TYPE_READ));
+        assert(spy->access_calls.size() == 1);
+        int accessed_set = spy->access_calls[0].first;
+        int accessed_way = spy->access_calls[0].second;
+        assert(accessed_set == 1);
+        cache.flush(make_policy_memref(1 * LINE_SIZE, TRACE_TYPE_DATA_FLUSH, LINE_SIZE));
+        assert(spy->invalidation_calls.size() == 1);
+        assert(spy->invalidation_calls[0].first == accessed_set);
+        assert(spy->invalidation_calls[0].second == accessed_way);
+
+        // Multi-line flush spanning sets 1 and 2 (block_idx 4 and 8).
+        spy->invalidation_calls.clear();
+        cache.request(make_policy_memref(1 * LINE_SIZE, TRACE_TYPE_READ));
+        cache.request(make_policy_memref(2 * LINE_SIZE, TRACE_TYPE_READ));
+        cache.flush(
+            make_policy_memref(1 * LINE_SIZE, TRACE_TYPE_DATA_FLUSH, 2 * LINE_SIZE));
+        assert(spy->invalidation_calls.size() == 2);
+        assert(spy->invalidation_calls[0].first == 1);
+        assert(spy->invalidation_calls[1].first == 2);
+        delete cache.get_stats();
+    }
+
+    // 4-way set-associative with real policy_lru_t(num_sets=4, assoc=4):
+    // flush sets 1 and 3 (block_idx 4 and 12, both >= num_sets).
+    {
+        constexpr int ASSOC = 4;
+        constexpr int NUM_SETS = 4;
+        constexpr int TOTAL_SIZE = NUM_SETS * ASSOC * LINE_SIZE;
+        auto *stats = new cache_stats_t(LINE_SIZE, "", false, false);
+        cache_t cache("four_way_lru_flush_test");
+        assert(
+            cache.init(ASSOC, LINE_SIZE, TOTAL_SIZE, nullptr, stats,
+                       std::unique_ptr<policy_lru_t>(new policy_lru_t(NUM_SETS, ASSOC))));
+        cache.request(make_policy_memref(1 * LINE_SIZE, TRACE_TYPE_READ));
+        cache.request(make_policy_memref(3 * LINE_SIZE, TRACE_TYPE_READ));
+        cache.flush(make_policy_memref(1 * LINE_SIZE, TRACE_TYPE_DATA_FLUSH, LINE_SIZE));
+        cache.flush(make_policy_memref(3 * LINE_SIZE, TRACE_TYPE_DATA_FLUSH, LINE_SIZE));
+        cache.request(make_policy_memref(1 * LINE_SIZE, TRACE_TYPE_READ));
+        cache.request(make_policy_memref(3 * LINE_SIZE, TRACE_TYPE_READ));
+        assert(stats->get_metric(metric_name_t::MISSES) == 4);
+        assert(stats->get_metric(metric_name_t::HITS) == 0);
+        delete stats;
+    }
+
+    // 8-way set-associative: 2 sets, 1024 B total.
+    // For set 1, compute_block_idx() returns 1 * 8 = 8 >= NUM_SETS (2).
+    {
+        constexpr int ASSOC = 8;
+        constexpr int NUM_SETS = 2;
+        constexpr int TOTAL_SIZE = NUM_SETS * ASSOC * LINE_SIZE;
+        auto *spy = new set_index_checking_policy_t(NUM_SETS, ASSOC);
+        cache_t cache("eight_way_flush_test");
+        assert(cache.init(ASSOC, LINE_SIZE, TOTAL_SIZE, nullptr,
+                          new cache_stats_t(LINE_SIZE, "", false, false),
+                          std::unique_ptr<cache_replacement_policy_t>(spy)));
+        cache.request(make_policy_memref(1 * LINE_SIZE, TRACE_TYPE_READ));
+        assert(spy->access_calls.size() == 1);
+        assert(spy->access_calls[0].first == 1);
+        cache.flush(make_policy_memref(1 * LINE_SIZE, TRACE_TYPE_DATA_FLUSH, LINE_SIZE));
+        assert(spy->invalidation_calls.size() == 1);
+        assert(spy->invalidation_calls[0].first == 1);
+        assert(spy->invalidation_calls[0].second == spy->access_calls[0].second);
+        delete cache.get_stats();
+    }
+}
+
 void
 unit_test_cache_replacement_policy()
 {
@@ -752,6 +949,7 @@ unit_test_cache_replacement_policy()
     unit_test_cache_srrip_exclusive();
     unit_test_tlb_plru_four_way();
     unit_test_tlb_lfu_four_way();
+    unit_test_cache_flush_set_index();
     // XXX i#4842: Add more test sequences.
 }
 

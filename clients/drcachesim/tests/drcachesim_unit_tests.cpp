@@ -1287,6 +1287,217 @@ unit_test_cache_accessors()
 }
 
 void
+unit_test_cache_replacement_num_sets()
+{
+    // Verify default knobs (L1: 32 KiB, 64 B line, 8-way; LL: 8 MiB, 64 B line, 16-way).
+    {
+        cache_simulator_knobs_t knobs;
+        knobs.num_cores = 1;
+        test_cache_simulator_t sim(knobs);
+        assert(!!sim);
+        TEST_EQ(sim.get_named_cache("L1I0")->get_replace_policy_num_sets(), 64);
+        TEST_EQ(sim.get_named_cache("L1D0")->get_replace_policy_num_sets(), 64);
+        TEST_EQ(sim.get_named_cache("LL")->get_replace_policy_num_sets(), 8192);
+    }
+
+    // Verify knob-mode constructor for direct-mapped and set-associative caches.
+    const int assoc_cases[] = { 1, 4, 8, 16 };
+    for (int assoc : assoc_cases) {
+        cache_simulator_knobs_t knobs;
+        knobs.num_cores = 1;
+        knobs.line_size = 64;
+        knobs.L1I_size = 32 * 1024;
+        knobs.L1D_size = 32 * 1024;
+        knobs.LL_size = 1024 * 1024;
+        knobs.L1I_assoc = assoc;
+        knobs.L1D_assoc = assoc;
+        knobs.LL_assoc = assoc;
+        knobs.data_prefetcher = "none";
+        test_cache_simulator_t sim(knobs);
+        assert(!!sim);
+        TEST_EQ(sim.get_named_cache("L1I0")->get_replace_policy_num_sets(), 512 / assoc);
+        TEST_EQ(sim.get_named_cache("L1D0")->get_replace_policy_num_sets(), 512 / assoc);
+        TEST_EQ(sim.get_named_cache("LL")->get_replace_policy_num_sets(), 16384 / assoc);
+    }
+
+    // Verify invalid zero associativity or line size fails cleanly instead of
+    // dividing by zero.
+    {
+        cache_simulator_knobs_t knobs;
+        knobs.num_cores = 1;
+        knobs.LL_assoc = 0;
+        test_cache_simulator_t sim(knobs);
+        assert(!sim);
+        assert(sim.get_error_string().find("failed to initialize LL cache") !=
+               std::string::npos);
+    }
+    {
+        cache_simulator_knobs_t knobs;
+        knobs.num_cores = 1;
+        knobs.L1I_assoc = 0;
+        test_cache_simulator_t sim(knobs);
+        assert(!sim);
+        assert(sim.get_error_string().find("failed to initialize L1 caches") !=
+               std::string::npos);
+    }
+    {
+        cache_simulator_knobs_t knobs;
+        knobs.num_cores = 1;
+        knobs.L1D_assoc = 0;
+        test_cache_simulator_t sim(knobs);
+        assert(!sim);
+        assert(sim.get_error_string().find("failed to initialize L1 caches") !=
+               std::string::npos);
+    }
+    {
+        cache_simulator_knobs_t knobs;
+        knobs.num_cores = 1;
+        knobs.line_size = 0;
+        test_cache_simulator_t sim(knobs);
+        assert(!sim);
+        assert(sim.get_error_string().find("failed to initialize LL cache") !=
+               std::string::npos);
+    }
+    {
+        std::string config = R"MYCONFIG(// Config with omitted assoc (defaults to 0).
+num_cores       1
+line_size       64
+
+L1 {
+  type            unified
+  core            0
+  size            1K
+  assoc           1
+  prefetcher      none
+  parent          LLC
+}
+LLC {
+  size            4K
+  prefetcher      none
+  parent          memory
+}
+)MYCONFIG";
+        std::istringstream config_in(config);
+        test_cache_simulator_t sim(&config_in);
+        assert(!sim);
+        assert(sim.get_error_string().find("failed to initialize the cache") !=
+               std::string::npos);
+    }
+
+    // Verify non-power-of-two associativity with a power-of-two set count.
+    {
+        cache_simulator_knobs_t knobs;
+        knobs.num_cores = 1;
+        knobs.line_size = 64;
+        knobs.L1I_assoc = 7;
+        knobs.L1D_assoc = 7;
+        knobs.LL_assoc = 7;
+        knobs.L1I_size = 7 * 16 * 64;
+        knobs.L1D_size = 7 * 16 * 64;
+        knobs.LL_size = 7 * 64 * 64;
+        knobs.data_prefetcher = "none";
+        test_cache_simulator_t sim(knobs);
+        assert(!!sim);
+        TEST_EQ(sim.get_named_cache("L1I0")->get_replace_policy_num_sets(), 16);
+        TEST_EQ(sim.get_named_cache("L1D0")->get_replace_policy_num_sets(), 16);
+        TEST_EQ(sim.get_named_cache("LL")->get_replace_policy_num_sets(), 64);
+    }
+
+    // Verify config-file constructor across multiple levels, associativities, and
+    // replacement policies (including direct-mapped L1I).
+    {
+        std::string config = R"MYCONFIG(// Multi-level config for num_sets check.
+num_cores       1
+line_size       64
+
+L1I {
+  type            instruction
+  core            0
+  size            16K
+  assoc           1
+  prefetcher      none
+  replace_policy  LRU
+  parent          L2
+}
+L1D {
+  type            data
+  core            0
+  size            32K
+  assoc           4
+  prefetcher      none
+  replace_policy  FIFO
+  parent          L2
+}
+L2 {
+  size            128K
+  assoc           8
+  prefetcher      none
+  replace_policy  RRIP
+  parent          LLC
+}
+LLC {
+  size            1M
+  assoc           16
+  prefetcher      none
+  replace_policy  LRU
+  parent          memory
+}
+)MYCONFIG";
+        std::istringstream config_in(config);
+        test_cache_simulator_t sim(&config_in);
+        assert(!!sim);
+        TEST_EQ(sim.get_named_cache("L1I")->get_replace_policy_num_sets(), 256);
+        TEST_EQ(sim.get_named_cache("L1D")->get_replace_policy_num_sets(), 128);
+        TEST_EQ(sim.get_named_cache("L2")->get_replace_policy_num_sets(), 256);
+        TEST_EQ(sim.get_named_cache("LLC")->get_replace_policy_num_sets(), 1024);
+    }
+
+    // End-to-end flush through cache_simulator_t with exact num_sets allocation.
+    // L1D has 4 sets (4-way, 64 B line, 1024 B total); flushing sets 1 and 3 uses
+    // block indices 4 and 12, both >= num_sets (4).
+    // LL has 8 sets (4-way, 64 B line, 2048 B total); set 3 has block index 12 >= 8.
+    {
+        cache_simulator_knobs_t knobs;
+        knobs.num_cores = 1;
+        knobs.line_size = 64;
+        knobs.L1I_size = 1024;
+        knobs.L1D_size = 1024;
+        knobs.LL_size = 2048;
+        knobs.L1I_assoc = 4;
+        knobs.L1D_assoc = 4;
+        knobs.LL_assoc = 4;
+        knobs.data_prefetcher = "none";
+        test_cache_simulator_t sim(knobs);
+        assert(!!sim);
+        TEST_EQ(sim.get_named_cache("L1D0")->get_replace_policy_num_sets(), 4);
+        TEST_EQ(sim.get_named_cache("LL")->get_replace_policy_num_sets(), 8);
+
+        assert(sim.process_memref(make_memref(1 * 64, TRACE_TYPE_READ, 4)));
+        assert(sim.process_memref(make_memref(3 * 64, TRACE_TYPE_READ, 4)));
+
+        memref_t flush1 = {};
+        flush1.flush.type = TRACE_TYPE_DATA_FLUSH;
+        flush1.flush.addr = 1 * 64;
+        flush1.flush.size = 64;
+        flush1.flush.tid = MY_TID;
+        assert(sim.process_memref(flush1));
+
+        memref_t flush3 = {};
+        flush3.flush.type = TRACE_TYPE_DATA_FLUSH;
+        flush3.flush.addr = 3 * 64;
+        flush3.flush.size = 64;
+        flush3.flush.tid = MY_TID;
+        assert(sim.process_memref(flush3));
+
+        assert(sim.process_memref(make_memref(1 * 64, TRACE_TYPE_READ, 4)));
+        assert(sim.process_memref(make_memref(3 * 64, TRACE_TYPE_READ, 4)));
+        TEST_EQ(sim.get_cache_metric(metric_name_t::MISSES, 1, 0, cache_split_t::DATA),
+                4);
+        TEST_EQ(sim.get_cache_metric(metric_name_t::HITS, 1, 0, cache_split_t::DATA), 0);
+    }
+}
+
+void
 unit_test_core_sharded()
 {
     {
@@ -1384,6 +1595,7 @@ test_main(int argc, const char *argv[])
     unit_test_skip_refs();
     unit_test_child_hits();
     unit_test_cache_replacement_policy();
+    unit_test_cache_replacement_num_sets();
     unit_test_core_sharded();
     unit_test_nextline_prefetcher();
     unit_test_custom_prefetcher();
