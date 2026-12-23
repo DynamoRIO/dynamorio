@@ -70,7 +70,7 @@ namespace {
 // fields or new type kinds, while pre-existing fields remain unchanged in the same
 // struct layout.
 
-// File header constants and 24-byte base prefix (btf.rst Section 2).
+// File header constants and 24-byte base prefix (btf.rst Section 2, linux/btf.h).
 constexpr uint16_t BTF_HDR_MAGIC = 0xeb9f;
 constexpr uint8_t BTF_HDR_VERSION = 1;
 
@@ -88,7 +88,7 @@ struct btf_header_t {
 };
 static_assert(sizeof(btf_header_t) == 24, "btf_header_t must match 24-byte BTF prefix");
 
-// Type kind numbers and 12-byte common type header (btf.rst Section 2.2).
+// Type kind numbers and 12-byte common type header (btf.rst Section 2.2, linux/btf.h).
 enum btf_kind_t : uint32_t {
     BTF_KIND_UNKN = 0,
     BTF_KIND_INT = 1,
@@ -126,6 +126,7 @@ struct btf_type_t {
 };
 static_assert(sizeof(btf_type_t) == 12, "btf_type_t must match 12-byte BTF record");
 
+// Bitfield extractors from linux/btf.h.
 #define BTF_INFO_KIND(info) (((info) >> 24) & 0x7fU)
 #define BTF_INFO_VLEN(info) ((info) & 0xffffffU)
 #define BTF_INFO_KFLAG(info) (((info) >> 31) != 0)
@@ -289,9 +290,9 @@ public:
     }
 
 private:
-    // Validates the BTF v1 header and section bounds (btf.rst Sections 2 and 2.1),
-    // saves the string section range, and outputs the type section byte range
-    // [type_start_out, type_end_out).
+    // Validates the BTF v1 header and section bounds, saves the string section range,
+    // and outputs the type section byte range [type_start_out, type_end_out). See
+    // btf.rst Sections 2 and 2.1, linux/btf.h, and kernel/bpf/btf.c.
     bool
     parse_header(const std::string &raw, size_t &type_start_out, size_t &type_end_out)
     {
@@ -318,7 +319,7 @@ private:
         const uint64_t str_start = static_cast<uint64_t>(hdr.hdr_len) + hdr.str_off;
         const uint64_t str_end = str_start + hdr.str_len;
         // Per btf.rst Section 2.1, the string section must start with a NUL byte
-        // representing the empty string (offset 0 marks unnamed types and members).
+        // representing the empty string.
         if (type_end > raw.size() || // Type section exceeds file.
             str_end > raw.size() ||  // String section exceeds file.
             hdr.str_len == 0 ||      // String table cannot be empty.
@@ -440,9 +441,9 @@ private:
         return false;
     }
 
-    // Resolves struct_name::field_name (including fields inside anonymous nested structs
-    // and unions, per btf.rst Sections 2.2.4 and 2.2.5) to a byte-aligned offset and
-    // BTF type ID. Returns false if missing, a bitfield, or not byte-aligned.
+    // Resolves struct_name::field_name (including fields inside anonymous nested
+    // structs and unions) to a byte-aligned offset and BTF type ID (btf.rst Sections
+    // 2.2.4 and 2.2.5). Returns false if missing, a bitfield, or not byte-aligned.
     bool
     find_struct_field(const char *struct_name, const char *field_name,
                       uint32_t &byte_offset_out, uint32_t &field_type_out) const
@@ -502,8 +503,9 @@ private:
                 type_out = member.type;
                 return true;
             }
-            // Anonymous nested structs and unions have an empty name (name_off == 0) and
-            // expose their fields in the enclosing struct's namespace.
+            // Anonymous nested structs and unions have an empty member name
+            // (name_off == 0) and expose their fields in the enclosing struct's
+            // namespace. Unnamed struct members are permitted in kernel/bpf/btf.c.
             if (mname[0] == '\0' &&
                 search_members(member.type, field_name, m_bits, bit_offset_out, type_out,
                                depth + 1)) {
@@ -545,8 +547,8 @@ private:
     }
 
     // Resolves a BTF type chain across C type modifiers and tags
-    // ([type_tag]* -> [const | volatile | restrict | typedef]* -> base_type, per
-    // btf.rst Section 2.2.18) to the underlying base type ID. Returns 0 for void or
+    // ([type_tag]* -> [const | volatile | restrict | typedef]* -> base_type) to the
+    // underlying base type ID (btf.rst Sections 2.2 and 2.2.18). Returns 0 for void or
     // out-of-range IDs. Traversal is capped at MAX_TYPE_CHAIN_DEPTH to guard against
     // corrupted BTF input, returning 0 if exceeded.
     uint32_t
