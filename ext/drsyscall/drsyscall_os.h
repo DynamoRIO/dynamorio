@@ -25,16 +25,24 @@
 
 #include "utils.h"
 
+/* MAX_ARGS_IN_ENTRY is the number of sysinfo_arg_t in a table entry, while
+ * SYSCALL_NUM_ARG_STORE is the number of syscall parameter values we store.
+ */
 #ifdef WINDOWS
 /* We need extra room for dup entries for diff in vs out size to writes. */
 #    define MAX_ARGS_IN_ENTRY 18 /* 17 is max known */
+#    define SYSCALL_NUM_ARG_STORE MAX_ARGS_IN_ENTRY
 #elif defined(MACOS) && !defined(X64)
 #    define MAX_ARGS_IN_ENTRY 8
+#    define SYSCALL_NUM_ARG_STORE MAX_ARGS_IN_ENTRY
 #else
-#    define MAX_ARGS_IN_ENTRY 6 /* 6 is max on Linux */
+/* A Linux syscall takes at most 6 params, but an entry that has a row for every
+ * param also needs room for the dup entries for diff in vs out size to writes
+ * (e.g. epoll_pwait).
+ */
+#    define MAX_ARGS_IN_ENTRY 8
+#    define SYSCALL_NUM_ARG_STORE 6
 #endif
-
-#define SYSCALL_NUM_ARG_STORE MAX_ARGS_IN_ENTRY
 
 #define SYSCALL_NUM_ARG_TRACK IF_WINDOWS_ELSE(26, 6)
 
@@ -231,6 +239,7 @@ typedef struct _sysinfo_arg_t {
      */
     int misc;
     const char *type_name; /* Symbolic name of the arg type. */
+    const char *arg_name;  /* Spec-defined arg name. */
 } sysinfo_arg_t;
 
 #define SYSARG_MISC_HAS_TYPE(flags) \
