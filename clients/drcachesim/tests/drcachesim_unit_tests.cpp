@@ -1301,31 +1301,87 @@ unit_test_cache_replacement_num_sets()
     }
 
     // Verify knob-mode constructor for direct-mapped and set-associative caches.
-    const std::vector<std::pair<unsigned int, int>> assoc_cases = {
-        { 1, 1 },
-        { 4, 4 },
-        { 8, 8 },
-        { 16, 16 },
-    };
-    for (const auto &ac : assoc_cases) {
+    const int assoc_cases[] = { 1, 4, 8, 16 };
+    for (int assoc : assoc_cases) {
         cache_simulator_knobs_t knobs;
         knobs.num_cores = 1;
         knobs.line_size = 64;
         knobs.L1I_size = 32 * 1024;
         knobs.L1D_size = 32 * 1024;
         knobs.LL_size = 1024 * 1024;
-        knobs.L1I_assoc = ac.first;
-        knobs.L1D_assoc = ac.first;
-        knobs.LL_assoc = ac.first;
+        knobs.L1I_assoc = assoc;
+        knobs.L1D_assoc = assoc;
+        knobs.LL_assoc = assoc;
         knobs.data_prefetcher = "none";
         test_cache_simulator_t sim(knobs);
         assert(!!sim);
-        TEST_EQ(sim.get_named_cache("L1I0")->get_replace_policy_num_sets(),
-                512 / ac.second);
-        TEST_EQ(sim.get_named_cache("L1D0")->get_replace_policy_num_sets(),
-                512 / ac.second);
-        TEST_EQ(sim.get_named_cache("LL")->get_replace_policy_num_sets(),
-                16384 / ac.second);
+        TEST_EQ(sim.get_named_cache("L1I0")->get_replace_policy_num_sets(), 512 / assoc);
+        TEST_EQ(sim.get_named_cache("L1D0")->get_replace_policy_num_sets(), 512 / assoc);
+        TEST_EQ(sim.get_named_cache("LL")->get_replace_policy_num_sets(), 16384 / assoc);
+    }
+
+    // Verify invalid zero associativity or line size fails cleanly instead of
+    // dividing by zero.
+    {
+        cache_simulator_knobs_t knobs;
+        knobs.num_cores = 1;
+        knobs.LL_assoc = 0;
+        test_cache_simulator_t sim(knobs);
+        assert(!sim);
+        assert(sim.get_error_string().find("failed to initialize LL cache") !=
+               std::string::npos);
+    }
+    {
+        cache_simulator_knobs_t knobs;
+        knobs.num_cores = 1;
+        knobs.L1I_assoc = 0;
+        test_cache_simulator_t sim(knobs);
+        assert(!sim);
+        assert(sim.get_error_string().find("failed to initialize L1 caches") !=
+               std::string::npos);
+    }
+    {
+        cache_simulator_knobs_t knobs;
+        knobs.num_cores = 1;
+        knobs.L1D_assoc = 0;
+        test_cache_simulator_t sim(knobs);
+        assert(!sim);
+        assert(sim.get_error_string().find("failed to initialize L1 caches") !=
+               std::string::npos);
+    }
+    {
+        cache_simulator_knobs_t knobs;
+        knobs.num_cores = 1;
+        knobs.line_size = 0;
+        test_cache_simulator_t sim(knobs);
+        assert(!sim);
+        assert(sim.get_error_string().find("failed to initialize LL cache") !=
+               std::string::npos);
+    }
+    {
+        std::string config = R"MYCONFIG(// Config with omitted assoc (defaults to 0).
+num_cores       1
+line_size       64
+
+L1 {
+  type            unified
+  core            0
+  size            1K
+  assoc           1
+  prefetcher      none
+  parent          LLC
+}
+LLC {
+  size            4K
+  prefetcher      none
+  parent          memory
+}
+)MYCONFIG";
+        std::istringstream config_in(config);
+        test_cache_simulator_t sim(&config_in);
+        assert(!sim);
+        assert(sim.get_error_string().find("failed to initialize the cache") !=
+               std::string::npos);
     }
 
     // Verify non-power-of-two associativity with a power-of-two set count.
