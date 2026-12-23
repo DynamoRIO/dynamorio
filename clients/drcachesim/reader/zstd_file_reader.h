@@ -37,6 +37,7 @@
 
 #include "zstd_istream.h"
 #include "file_reader.h"
+#include "record_file_reader.h"
 
 namespace dynamorio {
 namespace drmemtrace {
@@ -52,9 +53,11 @@ struct zstd_reader_t {
     trace_entry_t buf[4096];
     trace_entry_t *cur_buf = buf;
     trace_entry_t *max_buf = buf;
+    bool error_reported = false;
 };
 
 typedef file_reader_t<zstd_reader_t> zstd_file_reader_t;
+typedef record_file_reader_t<zstd_reader_t> zstd_record_file_reader_t;
 
 } // namespace drmemtrace
 } // namespace dynamorio

@@ -48,6 +48,9 @@
 #ifdef HAS_ZLIB
 #    include "gzip_ostream.h"
 #endif
+#ifdef HAS_ZSTD
+#    include "common/zstd_ostream.h"
+#endif
 #ifdef HAS_ZIP
 #    include "zipfile_ostream.h"
 #endif
@@ -306,6 +309,20 @@ record_filter_t::get_writer(per_shard_t *per_shard, memtrace_stream_t *shard_str
 {
     if (per_shard->output_path.empty())
         return "Error: output_path is empty";
+#ifdef HAS_ZSTD
+    if (ends_with(per_shard->output_path, ".zst")) {
+        VPRINT(this, 3, "Using the zstd writer for %s\n", per_shard->output_path.c_str());
+        per_shard->file_writer =
+            std::unique_ptr<std::ostream>(new zstd_ostream_t(per_shard->output_path));
+        if (!*per_shard->file_writer)
+            return "Failed to open zstd output file " + per_shard->output_path;
+        per_shard->writer = per_shard->file_writer.get();
+        return "";
+    }
+#else
+    if (ends_with(per_shard->output_path, ".zst"))
+        return "zstd output is not supported in this build";
+#endif
 #ifdef HAS_ZLIB
     if (ends_with(per_shard->output_path, ".gz")) {
         VPRINT(this, 3, "Using the gzip writer for %s\n", per_shard->output_path.c_str());
@@ -762,6 +779,12 @@ record_filter_t::parallel_shard_memref(void *shard_data, const trace_entry_t &in
     }
     per_shard_t *per_shard = reinterpret_cast<per_shard_t *>(shard_data);
     ++per_shard->input_entry_count;
+    if (input_entry.type == TRACE_TYPE_INVALID) {
+        // Readers inject this for malformed input (e.g., a truncated zstd frame).
+        per_shard->error = "Malformed input trace at input entry " +
+            std::to_string(per_shard->input_entry_count);
+        return false;
+    }
     trace_entry_t entry = input_entry;
     bool output = true;
     // XXX i#7404: Once we have multi-workload inputs we'll want all our PC keys to become
