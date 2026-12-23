@@ -241,9 +241,10 @@ add_exported_library(drmemtrace_record_filter STATIC
   tools/filter/encodings2regdeps_filter.h
   tools/filter/func_id_filter.h
   tools/filter/modify_marker_value_filter.h
-  tools/filter/null_filter.h)
+  tools/filter/null_filter.h
+  tracer/raw2trace_shared.cpp)
 target_link_libraries(drmemtrace_record_filter drmemtrace_simulator
-  drmemtrace_schedule_file)
+  drmemtrace_schedule_file drcovlib_static)
 configure_DynamoRIO_standalone(drmemtrace_record_filter)
 
 add_exported_library(directory_iterator STATIC common/directory_iterator.cpp)

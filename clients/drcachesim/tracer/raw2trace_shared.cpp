@@ -644,30 +644,64 @@ ir_utils_t::instr_to_instr_type(instr_t *instr, bool repstr_expanded)
 }
 
 std::string
+virtual2physical_injector_t::process_marker(const trace_entry_t &record,
+                                            bool record_in_chunk)
+{
+    if (record.size == TRACE_MARKER_TYPE_PAGE_SIZE) {
+        page_size_ = record.addr;
+        return "";
+    }
+    if (record.size == TRACE_MARKER_TYPE_PHYSICAL_ADDRESS) {
+        if (page_size_ == 0)
+            return "No page size marker found";
+        last_physical_page_ = ALIGN_BACKWARD(record.addr, page_size_);
+        return "";
+    }
+    if (record.size != TRACE_MARKER_TYPE_PHYSICAL_ADDRESS_NOT_AVAILABLE &&
+        record.size != TRACE_MARKER_TYPE_VIRTUAL_ADDRESS) {
+        return "";
+    }
+    if (page_size_ == 0)
+        return "No page size marker found";
+    uint64_t new_phys = NO_PHYS_SENTINEL;
+    if (record.size == TRACE_MARKER_TYPE_VIRTUAL_ADDRESS) {
+        if (last_physical_page_ == INVALID_PHYSICAL_PAGE)
+            return "Missing physical address marker for " + std::to_string(record.addr);
+        new_phys = last_physical_page_;
+        last_physical_page_ = INVALID_PHYSICAL_PAGE;
+    }
+    uint64_t page_start = ALIGN_BACKWARD(record.addr, page_size_);
+    auto it = v2p_.find(page_start);
+    bool changed = (it == v2p_.end() || it->second != new_phys);
+    v2p_[page_start] = new_phys;
+    if (record_in_chunk) {
+        pages_marked_in_chunk_.insert(page_start);
+    } else if (changed ||
+               pages_marked_in_chunk_.find(page_start) == pages_marked_in_chunk_.end()) {
+        pages_marked_in_chunk_.erase(page_start);
+        repeat_markers_ = true;
+    }
+    return "";
+}
+
+std::string
+virtual2physical_injector_t::process_filtered_marker(const trace_entry_t &record)
+{
+    if (record.type != TRACE_TYPE_MARKER)
+        return "";
+    return process_marker(record, /*record_in_chunk=*/false);
+}
+
+std::string
 virtual2physical_injector_t::process_record(
     const trace_entry_t &record, std::vector<trace_entry_t> &translations_to_add,
     const trace_entry_t * /*buf_end*/, const trace_entry_t ** /*v2p_insertion_point*/)
 {
     // First, update our permanent information.
     if (record.type == TRACE_TYPE_MARKER) {
-        if (record.size == TRACE_MARKER_TYPE_PAGE_SIZE) {
-            page_size_ = record.addr;
-        } else if (record.size == TRACE_MARKER_TYPE_PHYSICAL_ADDRESS) {
-            last_physical_page_ = ALIGN_BACKWARD(record.addr, page_size_);
-        } else if (record.size == TRACE_MARKER_TYPE_PHYSICAL_ADDRESS_NOT_AVAILABLE) {
-            uint64_t page_start = ALIGN_BACKWARD(record.addr, page_size_);
-            v2p_[page_start] = NO_PHYS_SENTINEL;
-            pages_marked_in_chunk_.insert(page_start);
-        } else if (record.size == TRACE_MARKER_TYPE_VIRTUAL_ADDRESS) {
-            if (last_physical_page_ == INVALID_PHYSICAL_PAGE) {
-                return "Missing physical address marker for " +
-                    std::to_string(record.addr);
-            }
-            uint64_t page_start = ALIGN_BACKWARD(record.addr, page_size_);
-            v2p_[page_start] = last_physical_page_;
-            pages_marked_in_chunk_.insert(page_start);
-            last_physical_page_ = INVALID_PHYSICAL_PAGE;
-        }
+        std::string error = process_marker(record, /*record_in_chunk=*/true);
+        if (!error.empty())
+            return error;
     }
     if (!repeat_markers_)
         return "";

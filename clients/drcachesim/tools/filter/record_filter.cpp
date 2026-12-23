@@ -204,6 +204,22 @@ record_filter_t::record_filter_t(
 {
     UNUSED(verbosity_);
     UNUSED(output_prefix_);
+    // Without a filetype flag for physical address markers (XXX i#8245), detect
+    // when a type_filter_t strips them for the whole trace so we do not re-emit
+    // markers the user explicitly removed.
+    if (stop_timestamp_ == 0) {
+        for (const auto &f : filters_) {
+            auto *tf = dynamic_cast<type_filter_t *>(f.get());
+            if (tf != nullptr &&
+                (tf->removes_marker_type(TRACE_MARKER_TYPE_PHYSICAL_ADDRESS) ||
+                 tf->removes_marker_type(
+                     TRACE_MARKER_TYPE_PHYSICAL_ADDRESS_NOT_AVAILABLE) ||
+                 tf->removes_marker_type(TRACE_MARKER_TYPE_VIRTUAL_ADDRESS))) {
+                removing_v2p_ = true;
+                break;
+            }
+        }
+    }
 }
 
 record_filter_t::~record_filter_t()
@@ -609,16 +625,6 @@ record_filter_t::process_markers(per_shard_t *per_shard, trace_entry_t &entry,
                                                     per_shard->last_timestamp, instr_ord);
             }
             break;
-        case TRACE_MARKER_TYPE_PHYSICAL_ADDRESS:
-        case TRACE_MARKER_TYPE_PHYSICAL_ADDRESS_NOT_AVAILABLE:
-            if (!output && per_shard->archive_writer) {
-                // TODO i#6654: These markers need to be repeated across chunks.  Even
-                // raw2trace doesn't support this yet: once we add it there we can add it
-                // here or try to share code.
-                return "Removing physical address markers from archive output is not yet "
-                       "supported";
-            }
-            break;
         case TRACE_MARKER_TYPE_CORE_WAIT:
             // These are artificial timing records: do not output them, nor consider
             // them real input records.
@@ -626,6 +632,59 @@ record_filter_t::process_markers(per_shard_t *per_shard, trace_entry_t &entry,
             --per_shard->input_entry_count;
             break;
         }
+    }
+    return "";
+}
+
+std::string
+record_filter_t::process_v2p(per_shard_t *per_shard, const trace_entry_t &entry,
+                             bool output)
+{
+    if (removing_v2p_ || per_shard->per_input == nullptr)
+        return "";
+    const bool is_page_size =
+        entry.type == TRACE_TYPE_MARKER && entry.size == TRACE_MARKER_TYPE_PAGE_SIZE;
+    const bool is_v2p_marker = entry.type == TRACE_TYPE_MARKER &&
+        (entry.size == TRACE_MARKER_TYPE_PHYSICAL_ADDRESS ||
+         entry.size == TRACE_MARKER_TYPE_PHYSICAL_ADDRESS_NOT_AVAILABLE ||
+         entry.size == TRACE_MARKER_TYPE_VIRTUAL_ADDRESS);
+    const bool is_addr =
+        output && type_has_address(static_cast<trace_type_t>(entry.type));
+    if (!is_page_size && !is_v2p_marker && !is_addr)
+        return "";
+    per_input_t *per_input = per_shard->per_input;
+    if (!is_page_size && !is_v2p_marker &&
+        !per_input->has_v2p.load(std::memory_order_acquire))
+        return "";
+
+    std::lock_guard<std::mutex> guard(per_input->lock);
+    if (is_v2p_marker)
+        per_input->has_v2p.store(true, std::memory_order_release);
+
+    if (per_input->last_v2p_shard == nullptr) {
+        per_input->last_v2p_shard = per_shard;
+        per_input->last_v2p_chunk_ordinal = per_shard->chunk_ordinal;
+    } else if (per_input->last_v2p_shard != per_shard ||
+               per_input->last_v2p_chunk_ordinal != per_shard->chunk_ordinal) {
+        per_input->v2p.start_new_chunk();
+        per_input->last_v2p_shard = per_shard;
+        per_input->last_v2p_chunk_ordinal = per_shard->chunk_ordinal;
+    }
+
+    if (is_v2p_marker && !output) {
+        std::string error = per_input->v2p.process_filtered_marker(entry);
+        return error.empty() ? "" : "Failed to handle v2p: " + error;
+    }
+
+    std::vector<trace_entry_t> translations_to_add;
+    std::string error = per_input->v2p.process_record(entry, translations_to_add);
+    if (!error.empty())
+        return "Failed to handle v2p: " + error;
+    if (!translations_to_add.empty()) {
+        VPRINT(this, 3, "output %zu v2p markers chunk=%" PRIu64 " ref=%" PRIu64 "\n",
+               translations_to_add.size(), per_shard->chunk_ordinal, per_shard->cur_refs);
+        if (!write_trace_entries(per_shard, translations_to_add))
+            return "Failed to write";
     }
     return "";
 }
@@ -801,6 +860,11 @@ record_filter_t::parallel_shard_memref(void *shard_data, const trace_entry_t &in
             per_shard->error = "Input switch immediately after encoding not supported";
             return false;
         }
+        if (per_shard->has_last_branch_target) {
+            per_shard->error =
+                "Input switch immediately after branch target not supported";
+            return false;
+        }
     }
     if (per_shard->enabled && stop_timestamp_ != 0 &&
         per_shard->shard_stream->get_last_timestamp() >= stop_timestamp_) {
@@ -851,6 +915,12 @@ record_filter_t::parallel_shard_memref(void *shard_data, const trace_entry_t &in
     if (!per_shard->error.empty())
         return false;
 
+    // Emit any repeated v2p markers before encodings and branch targets so we do
+    // not split pre-instr records from their instruction (i#6654, xref i#8370).
+    per_shard->error = process_v2p(per_shard, entry, output);
+    if (!per_shard->error.empty())
+        return false;
+
     per_shard->error = process_chunk_encodings(per_shard, entry, output);
     if (!per_shard->error.empty())
         return false;
@@ -864,7 +934,10 @@ record_filter_t::parallel_shard_memref(void *shard_data, const trace_entry_t &in
     if (!per_shard->error.empty())
         return false;
 
-    per_shard->prev_was_output = output;
+    const bool is_branch_target =
+        entry.type == TRACE_TYPE_MARKER && entry.size == TRACE_MARKER_TYPE_BRANCH_TARGET;
+    if (!is_branch_target)
+        per_shard->prev_was_output = output;
 
     if (entry.type == TRACE_TYPE_ENCODING) {
         // Delay output until we know whether its instr will be output.
@@ -872,7 +945,22 @@ record_filter_t::parallel_shard_memref(void *shard_data, const trace_entry_t &in
                per_shard->input_entry_count, entry.type, entry.size, entry.addr);
         per_shard->last_encoding.push_back(entry);
         output = false;
+    } else if (is_branch_target) {
+        // Delay until the instruction (after encodings and any repeated v2p markers)
+        // so record_reader_t does not split pre-instr records and double-count instrs.
+        if (output) {
+            per_shard->last_branch_target = entry;
+            per_shard->has_last_branch_target = true;
+            output = false;
+        }
     } else if (is_any_instr_type(static_cast<trace_type_t>(entry.type))) {
+        if (output && per_shard->has_last_branch_target) {
+            if (!write_trace_entry(per_shard, per_shard->last_branch_target)) {
+                per_shard->error = "Failed to write";
+                return false;
+            }
+        }
+        per_shard->has_last_branch_target = false;
         per_shard->last_encoding.clear();
     }
 
