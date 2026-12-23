@@ -1,5 +1,6 @@
 /* **********************************************************
  * Copyright (c) 2016-2025 Google, Inc.  All rights reserved.
+ * Copyright (c) 2026 Arm Limited.  All rights reserved.
  * **********************************************************/
 
 /*
@@ -79,16 +80,30 @@ handle_signal(int signal, siginfo_t *siginfo, ucontext_t *ucxt)
 }
 #endif
 
+#ifdef UNIX
+#    ifdef LINUX
+#        define JIT_CODE_SECTION ".bss.jit_code"
+#    else
+#        error "Need to set a section name for a non-ELF platforms"
+#    endif
+
+[[gnu::section(JIT_CODE_SECTION)]] alignas(PAGE_SIZE_MAX) static byte
+    bss_jit_code[PAGE_SIZE_MAX];
+#endif
+
 class code_generator_t {
 public:
-    explicit code_generator_t(bool verbose = false)
+    explicit code_generator_t(bool verbose = false, byte *storage = nullptr)
         : verbose_(verbose)
+        , owns_map_(storage == nullptr)
     {
+        map_ = storage;
         generate_code();
     }
     ~code_generator_t()
     {
-        free_mem(reinterpret_cast<char *>(map_), map_size_);
+        if (owns_map_)
+            free_mem(reinterpret_cast<char *>(map_), map_size_);
     }
     void
     execute_generated_code() const
@@ -112,6 +127,7 @@ private:
     byte *map_ = nullptr;
     size_t map_size_ = 0;
     bool verbose_ = false;
+    bool owns_map_ = true;
     int nop_len_ = 0;
     byte replace_bytes_[MAX_INSTR_LENGTH];
 
@@ -122,8 +138,10 @@ private:
         assert(dc != nullptr);
 
         map_size_ = PAGE_SIZE;
-        map_ = reinterpret_cast<byte *>(
-            allocate_mem(map_size_, ALLOW_EXEC | ALLOW_READ | ALLOW_WRITE));
+        if (owns_map_) {
+            map_ = reinterpret_cast<byte *>(
+                allocate_mem(map_size_, ALLOW_EXEC | ALLOW_READ | ALLOW_WRITE));
+        }
         assert(map_ != nullptr);
 
 #ifdef ARM
@@ -258,7 +276,7 @@ do_some_work(code_generator_t &gen)
 
     // TODO i#2062: Test code that triggers DR's "selfmod" instrumentation.
 
-    // TODO i#2062: Test modified library code.
+    // TODO i#2062: Test modified library code that was read-only when loaded.
 
     return 1;
 }
@@ -321,7 +339,13 @@ gather_trace(const std::string &add_env)
     env += add_env;
     if (!my_setenv("DYNAMORIO_OPTIONS", env.c_str()))
         std::cerr << "failed to set env var!\n";
-    code_generator_t gen(false);
+    code_generator_t non_module_gen(false);
+#ifdef UNIX
+    // Generate before DR setup so that this page is already RX when the tracer discovers
+    // the module. Its original segment permissions must still cause the tracer to save
+    // its encodings.
+    code_generator_t bss_gen(false, bss_jit_code);
+#endif
     std::cerr << "pre-DR init\n";
     dr_app_setup();
     assert(!dr_app_running_under_dynamorio());
@@ -329,8 +353,12 @@ gather_trace(const std::string &add_env)
     assert(res == DRMEMTRACE_SUCCESS);
     std::cerr << "pre-DR start\n";
     dr_app_start();
-    if (do_some_work(gen) < 0)
+    if (do_some_work(non_module_gen) < 0)
         std::cerr << "error in computation\n";
+#ifdef UNIX
+    if (do_some_work(bss_gen) < 0)
+        std::cerr << "error in computation\n";
+#endif
     std::cerr << "pre-DR detach\n";
     dr_app_stop_and_cleanup();
     std::cerr << "all done\n";
@@ -353,6 +381,11 @@ look_for_gencode(std::string trace_dir, bool look_for_magic)
     bool have_instr_encodings = false;
     // Check that a signal # marker was inserted.
     bool found_signal_marker = false;
+#ifdef UNIX
+    bool module_code_seen = false;
+    bool module_original_seen = false;
+    bool module_modified_seen = false;
+#endif
 #ifdef ARM
     // DR will auto-switch locally to Thumb for LSB=1 but not to ARM so we start as ARM.
     dr_set_isa_mode(dr_context, DR_ISA_ARM_A32, nullptr);
@@ -393,15 +426,32 @@ look_for_gencode(std::string trace_dir, bool look_for_magic)
             decode_from_copy(dr_context, memref.instr.encoding,
                              reinterpret_cast<byte *>(memref.instr.addr), &instr);
         assert(next_pc != nullptr && instr_valid(&instr));
-        ptr_int_t immed;
-        if (!found_magic1 && instr_is_mov_constant(&instr, &immed) &&
-            immed == code_generator_t::kGencodeMagic1)
-            found_magic1 = true;
-        else if (found_magic1 && instr_is_mov_constant(&instr, &immed) &&
-                 immed == code_generator_t::kGencodeMagic2)
-            found_magic2 = true;
-        else
-            found_magic1 = false;
+#ifdef UNIX
+        addr_t start = reinterpret_cast<addr_t>(bss_jit_code);
+        if (memref.instr.addr >= start && memref.instr.addr < start + PAGE_SIZE) {
+            module_code_seen = true;
+            if (memref.instr.addr == start && instr_is_nop(&instr)) {
+                module_original_seen = true;
+            } else {
+                // The generated code is still in memory so we can validate the trace by
+                // comparing it to the instructions in memory.
+                assert(memcmp(memref.instr.encoding, pc, memref.instr.size) == 0);
+                if (memref.instr.addr == start)
+                    module_modified_seen = true;
+            }
+        } else
+#endif
+        {
+            ptr_int_t immed;
+            if (!found_magic1 && instr_is_mov_constant(&instr, &immed) &&
+                immed == code_generator_t::kGencodeMagic1)
+                found_magic1 = true;
+            else if (found_magic1 && instr_is_mov_constant(&instr, &immed) &&
+                     immed == code_generator_t::kGencodeMagic2)
+                found_magic2 = true;
+            else
+                found_magic1 = false;
+        }
         instr_free(dr_context, &instr);
     }
     dr_standalone_exit();
@@ -411,9 +461,18 @@ look_for_gencode(std::string trace_dir, bool look_for_magic)
         return 1;
     }
 #endif
-    assert(!look_for_magic || found_magic2);
+    if (look_for_magic) {
+        assert(found_magic2);
+#ifdef UNIX
+        assert(module_original_seen);
+        assert(module_modified_seen);
+#endif
+    }
+#ifdef UNIX
+    assert(module_code_seen);
+#endif
     return 0;
-}
+} // namespace drmemtrace
 
 int
 test_main(int argc, const char *argv[])
