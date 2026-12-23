@@ -2449,7 +2449,7 @@ test_v2p()
         };
         std::vector<std::unique_ptr<record_filter_func_t>> filters;
         filters.emplace_back(
-            new type_filter_t({ },
+            new type_filter_t({},
                               { TRACE_MARKER_TYPE_PHYSICAL_ADDRESS,
                                 TRACE_MARKER_TYPE_PHYSICAL_ADDRESS_NOT_AVAILABLE,
                                 TRACE_MARKER_TYPE_VIRTUAL_ADDRESS }));
@@ -2490,7 +2490,7 @@ test_v2p()
         class multi_shard_filter_t : public record_filter_t {
         public:
             multi_shard_filter_t()
-                : record_filter_t("", { }, 0, /*verbose=*/0)
+                : record_filter_t("", {}, 0, /*verbose=*/0)
             {
             }
             std::vector<trace_entry_t> &
