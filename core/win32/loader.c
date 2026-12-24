@@ -91,9 +91,41 @@ typedef struct _os_privmod_data_t {
 } os_privmod_data_t;
 
 static volatile int tls_next_idx;
-static volatile int tls_array_count;
+/* Whether generated code swaps TEB.ThreadLocalStoragePointer.  This is cached
+ * before code generation: the generated code cannot change its decision later.
+ */
+static bool teb_static_tls_swap_enabled;
 /* It is complex to realloc this; it is rarely used so we have a simple max. */
 #define TLS_ARRAY_MAX_SIZE 32
+/* Sizes are immutable once assigned because TLS indices are never reused.  We
+ * keep them beyond the owning module's lifetime so thread exit can reclaim
+ * per-thread data for a module that was explicitly unloaded.
+ */
+static volatile size_t tls_slot_sizes[TLS_ARRAY_MAX_SIZE];
+
+/* Per-thread static-TLS slot block for private libraries.  The slots array
+ * must be the first field so that the block address itself serves as the
+ * array installed in TEB.ThreadLocalStoragePointer by the PEB swap, leaving
+ * the dcontext->priv_static_tls layout unchanged.
+ *
+ * The blocks of all live threads form a doubly-linked list protected solely
+ * by privload_lock: insertion in os_loader_thread_init_prologue(), unlinking
+ * in os_loader_thread_exit(), and initialization of slots for late-loaded
+ * libraries in privload_os_finalize() all happen while holding privload_lock.
+ * This avoids all_threads_lock, whose ordering with respect to privload_lock
+ * is inverted in other paths.
+ */
+typedef struct _tls_slot_block_t {
+    byte *slots[TLS_ARRAY_MAX_SIZE];
+    struct _tls_slot_block_t *next;
+    struct _tls_slot_block_t *prev;
+} tls_slot_block_t;
+
+/* The head is written at thread init and exit without unprotecting data
+ * sections, so it must live in never-protected memory.  Synchronized by
+ * privload_lock.
+ */
+DECLARE_NEVERPROT_VAR(static tls_slot_block_t *tls_block_list_head, NULL);
 
 /* Not persistent across code cache execution, so not protected.
  * Synchronized by privload_lock.
@@ -171,6 +203,10 @@ RtlDestroyHeap(HANDLE base);
 void
 os_loader_init_prologue(void)
 {
+    /* Cache this before d_r_arch_init() emits code whose TEB static-TLS behavior
+     * must remain unchanged for the lifetime of that generated code.
+     */
+    teb_static_tls_swap_enabled = should_swap_teb_nonstack_fields();
     app_pc ntdll = get_ntdll_base();
     app_pc drdll = get_dynamorio_dll_start();
     app_pc user32 = NULL;
@@ -369,25 +405,47 @@ os_loader_exit(void)
     }
 
     tls_next_idx = 0;
+    /* Clear the recorded sizes as well: on detach+reattach the indices are
+     * reused from zero and stale sizes would mis-reclaim per-thread data.
+     */
+    memset((void *)tls_slot_sizes, 0, sizeof(tls_slot_sizes));
 }
 
 void
 os_loader_thread_init_prologue(dcontext_t *dcontext)
 {
-    /* XXX i#4030: We do not support libraries loaded after init time.  We'd have
-     * to go through and re-allocate all the thread arrays.
-     * We detect this and abort in privload_os_finalize().
+    /* XXX i#4030: We cannot resize the per-thread arrays for libraries loaded
+     * after init time.  Allocate the maximum size up front so late-loaded
+     * libraries have room for their static TLS slots.  This must be done even
+     * when no initially-loaded library uses static TLS: the generated code's
+     * decision whether to swap TEB.ThreadLocalStoragePointer is fixed at init
+     * time, so a library loaded later cannot enable the swap retroactively.
      */
-    if (tls_next_idx > 0) {
-        if (tls_array_count == 0)
-            tls_array_count = tls_next_idx;
-        ASSERT(tls_array_count == tls_next_idx);
-        dcontext->priv_static_tls = HEAP_ARRAY_ALLOC(
-            GLOBAL_DCONTEXT, byte *, tls_array_count, ACCT_OTHER, PROTECTED);
-        memset(dcontext->priv_static_tls, 0, tls_array_count * sizeof(byte *));
-        d_r_set_tls(STATIC_TLS_TIB_OFFSET, dcontext->priv_static_tls);
+    if (should_swap_teb_static_tls()) {
+        tls_slot_block_t *block =
+            HEAP_TYPE_ALLOC(GLOBAL_DCONTEXT, tls_slot_block_t, ACCT_OTHER, PROTECTED);
+        memset(block, 0, sizeof(*block));
+        /* Publish only the cleared block, linked into the list of live
+         * per-thread blocks.  A concurrent late load in privload_os_finalize()
+         * either sees the block or leaves initialization to
+         * loader_thread_init().  The slots array is the first field, so the
+         * block address is the array installed in the TEB by the swap.
+         */
+        acquire_recursive_lock(&privload_lock);
+        block->next = tls_block_list_head;
+        if (tls_block_list_head != NULL)
+            tls_block_list_head->prev = block;
+        tls_block_list_head = block;
+        dcontext->priv_static_tls = block;
+        release_recursive_lock(&privload_lock);
+        /* We deliberately do not store the private array in the TEB here:
+         * the TEB field still holds the application value, which
+         * swap_peb_pointer() below saves into dcontext->app_static_tls before
+         * installing the private array.  Storing it here would clobber the
+         * application value for threads initialized after dynamo_initialized.
+         */
         LOG(THREAD, LOG_LOADER, 2, "set up TLS array @" PFX " for %d libraries\n",
-            dcontext->priv_static_tls, tls_array_count);
+            dcontext->priv_static_tls, TLS_ARRAY_MAX_SIZE);
     } else
         dcontext->priv_static_tls = NULL;
 
@@ -475,10 +533,37 @@ os_loader_thread_exit(dcontext_t *dcontext)
      * exit.
      */
     ntdll_redir_fls_thread_exit(dcontext->priv_fls_data);
-    if (tls_array_count > 0) {
-        HEAP_ARRAY_FREE(GLOBAL_DCONTEXT, dcontext->priv_static_tls, byte *,
-                        tls_array_count, ACCT_OTHER, PROTECTED);
-        dcontext->priv_static_tls = NULL;
+    if (should_swap_teb_static_tls()) {
+        tls_slot_block_t *block = (tls_slot_block_t *)dcontext->priv_static_tls;
+        if (block != NULL) {
+            /* Unlink under privload_lock so that privload_os_finalize() can no
+             * longer see this block, and only then free the slot data.  The
+             * block address is the slots array, whose entries are written only
+             * by the private loader itself; the recorded sizes identify the
+             * entries belonging to loaded static-TLS modules.
+             * Live modules free their own TLS in privload_call_entry().  Reclaim
+             * anything left here, which can happen when a module is explicitly
+             * unloaded before this thread exits.
+             */
+            acquire_recursive_lock(&privload_lock);
+            if (block->next != NULL)
+                block->next->prev = block->prev;
+            if (block->prev != NULL)
+                block->prev->next = block->next;
+            else
+                tls_block_list_head = block->next;
+            for (int i = 0; i < TLS_ARRAY_MAX_SIZE; ++i) {
+                if (block->slots[i] != NULL && tls_slot_sizes[i] > 0) {
+                    global_heap_free(block->slots[i],
+                                     tls_slot_sizes[i] HEAPACCT(ACCT_OTHER));
+                    block->slots[i] = NULL;
+                }
+            }
+            release_recursive_lock(&privload_lock);
+            HEAP_TYPE_FREE(GLOBAL_DCONTEXT, block, tls_slot_block_t, ACCT_OTHER,
+                           PROTECTED);
+            dcontext->priv_static_tls = NULL;
+        }
     }
 }
 
@@ -528,11 +613,12 @@ should_swap_teb_nonstack_fields(void)
 bool
 should_swap_teb_static_tls(void)
 {
-    /* XXX: Since today we do not support late-loaded priv libs w/ static TLS, we can
-     * make the decision on whether to swap the TEB.ThreadLocalStoragePointer at
-     * init time and avoid a dynamic check in our gencode in preinsert_swap_peb().
+    /* A private library loaded later can introduce static TLS even when no
+     * initially-loaded library uses it, so the swap follows TEB isolation
+     * itself.  The decision is cached in os_loader_init_prologue() before code
+     * generation; before then there is no static-TLS private array swapping.
      */
-    return tls_next_idx > 0 && should_swap_teb_nonstack_fields();
+    return teb_static_tls_swap_enabled;
 }
 
 static void *
@@ -1407,6 +1493,55 @@ privload_process_one_import(privmod_t *mod, privmod_t *impmod, IMAGE_THUNK_DATA 
     return true;
 }
 
+/* Copies the module's initial static TLS data into tls_array[opd->tls_idx],
+ * if not already initialized.  The caller must hold privload_lock when the
+ * array belongs to a thread other than the caller's.
+ */
+static void
+privload_initialize_tls_slot(byte **tls_array, privmod_t *privmod)
+{
+    os_privmod_data_t *opd = (os_privmod_data_t *)privmod->os_privmod_data;
+
+    ASSERT(opd != NULL && opd->tls_size > 0);
+    ASSERT(TLS_ARRAY_MAX_SIZE > opd->tls_idx && tls_array != NULL);
+    if (tls_array[opd->tls_idx] != NULL)
+        return;
+    byte *data = global_heap_alloc(opd->tls_size HEAPACCT(ACCT_OTHER));
+    memcpy(data, opd->tls_init_data, opd->tls_size);
+    LOG(GLOBAL, LOG_LOADER, 2,
+        "Initialized %zd bytes @" PFX " for TLS idx=%d in %s in thread array " PFX "\n",
+        opd->tls_size, data, opd->tls_idx, privmod->name, tls_array);
+    tls_array[opd->tls_idx] = data;
+}
+
+static void
+privload_initialize_tls_data(dcontext_t *dcontext, privmod_t *privmod)
+{
+    ASSERT(dcontext != NULL && dcontext != GLOBAL_DCONTEXT);
+    privload_initialize_tls_slot((byte **)dcontext->priv_static_tls, privmod);
+}
+
+/* Initializes this module's static TLS slots in the per-thread blocks of all
+ * live threads.  Must be called while holding privload_lock, which keeps the
+ * block list stable and serializes with thread init and exit.
+ *
+ * We intentionally do not invoke TLS callbacks here: they must run in the
+ * target thread context, and Windows does not deliver DLL_THREAD_ATTACH
+ * retroactively to existing threads for a dynamically loaded library.
+ * Copying the initial TLS image is what makes statically initialized TLS
+ * usable on those threads.  Threads created later start with zeroed slots
+ * and initialize every module through the regular thread-init entry walk.
+ */
+static void
+privload_initialize_tls_existing_threads(privmod_t *privmod)
+{
+    ASSERT_OWN_RECURSIVE_LOCK(true, &privload_lock);
+    for (tls_slot_block_t *block = tls_block_list_head; block != NULL;
+         block = block->next) {
+        privload_initialize_tls_slot(block->slots, privmod);
+    }
+}
+
 bool
 privload_call_entry(dcontext_t *dcontext, privmod_t *privmod, uint reason)
 {
@@ -1429,26 +1564,29 @@ privload_call_entry(dcontext_t *dcontext, privmod_t *privmod, uint reason)
     }
     /* First, call the static-TLS callbacks. */
     os_privmod_data_t *opd = (os_privmod_data_t *)privmod->os_privmod_data;
+    if (reason == DLL_THREAD_EXIT && opd->tls_size > 0) {
+        /* The slot is normally initialized for every live thread by the
+         * privload_os_finalize() walk or by thread init, but be defensive in
+         * case initialization was skipped (e.g., a failed load): there is no
+         * detach state to clean up for a missing slot.
+         */
+        byte **tls_array = (byte **)dcontext->priv_static_tls;
+        if (tls_array == NULL || tls_array[opd->tls_idx] == NULL)
+            return true;
+    }
     /* We must set up the thread's TLS first.
      * For the first thread's we need to set it up before the process init call
      * (which means we need loader_init() to be *after* dynamo_thread_init()).
      */
     if (opd->tls_size > 0 && (reason == DLL_PROCESS_INIT || reason == DLL_THREAD_INIT)) {
-        /* Set up the TLS. */
+        /* Set up the TLS.  This is idempotent: threads already live when the
+         * module was finalized have their slot initialized by the
+         * privload_os_finalize() walk, and the initial thread may already be
+         * set up by the process-init call.
+         */
         ASSERT(dcontext != NULL && dcontext != GLOBAL_DCONTEXT);
-        byte **tls_array = (byte **)dcontext->priv_static_tls;
-        ASSERT(tls_array_count > opd->tls_idx && tls_array != NULL);
-        if (tls_array[opd->tls_idx] != NULL) {
-            /* Initial thread already set up by process-init call. */
-            ASSERT(reason == DLL_THREAD_INIT);
-        } else {
-            byte *data = global_heap_alloc(opd->tls_size HEAPACCT(ACCT_OTHER));
-            memcpy(data, opd->tls_init_data, opd->tls_size);
-            LOG(THREAD, LOG_LOADER, 2,
-                "Initialized %zd bytes @" PFX " for TLS idx=%d in %s\n", opd->tls_size,
-                data, opd->tls_idx, privmod->name);
-            tls_array[opd->tls_idx] = data;
-        }
+        ASSERT(TLS_ARRAY_MAX_SIZE > opd->tls_idx && dcontext->priv_static_tls != NULL);
+        privload_initialize_tls_data(dcontext, privmod);
     }
     for (int i = 0; call_routines && i < opd->tls_callback_count; ++i) {
         LOG(GLOBAL, LOG_LOADER, 2,
@@ -1528,7 +1666,7 @@ privload_call_entry(dcontext_t *dcontext, privmod_t *privmod, uint reason)
         /* Free the TLS. */
         ASSERT(dcontext != NULL && dcontext != GLOBAL_DCONTEXT);
         byte **tls_array = (byte **)dcontext->priv_static_tls;
-        ASSERT(tls_array_count > opd->tls_idx && tls_array != NULL);
+        ASSERT(TLS_ARRAY_MAX_SIZE > opd->tls_idx && tls_array != NULL);
         LOG(THREAD, LOG_LOADER, 2, "Freeing %zd bytes @" PFX " for TLS idx=%d in %s\n",
             opd->tls_size, tls_array[opd->tls_idx], opd->tls_idx, privmod->name);
         global_heap_free(tls_array[opd->tls_idx], opd->tls_size HEAPACCT(ACCT_OTHER));
@@ -2472,24 +2610,41 @@ privload_os_finalize(privmod_t *mod)
         opd->tls_size, opd->tls_init_data);
 
     ASSERT_OWN_RECURSIVE_LOCK(true, &privload_lock);
-    SELF_UNPROTECT_DATASEC(DATASEC_RARELY_PROT);
-    opd->tls_idx = tls_next_idx++;
-    if (opd->tls_idx >= TLS_ARRAY_MAX_SIZE ||
-        (tls_array_count > 0 && opd->tls_idx >= tls_array_count)) {
-        /* XXX: It is not easy to resize for all threads.  We do not support for now.
-         * If we do add support, we'll have to turn should_swap_teb_static_tls() into
-         * a dynamic check in our generated code.
+    if (!mod->externally_loaded && !should_swap_teb_static_tls()) {
+        /* Without TEB static-TLS swapping there is no per-thread private array
+         * at all: priv_static_tls is NULL on every thread and the library's
+         * compiled TLS accesses cannot be satisfied.  Fail cleanly here rather
+         * than crashing later in privload_call_entry() or in the library.
          */
         REPORT_FATAL_ERROR_AND_EXIT(
-            PRIVATE_LIBRARY_TLS_LIMIT_CROSSED, 3, get_application_name(),
+            PRIVATE_LIBRARY_STATIC_TLS_REQUIRES_ISOLATION, 3, get_application_name(),
             get_application_pid(),
-            (opd->tls_idx >= tls_array_count)
-                ? "Late-loaded libraries with static TLS not supported"
-                : "Too many libaries with static TLS");
+            "Private library static TLS requires TEB isolation (private PEB)");
+    }
+    SELF_UNPROTECT_DATASEC(DATASEC_RARELY_PROT);
+    opd->tls_idx = tls_next_idx++;
+    if (opd->tls_idx < TLS_ARRAY_MAX_SIZE)
+        tls_slot_sizes[opd->tls_idx] = opd->tls_size;
+    if (opd->tls_idx >= TLS_ARRAY_MAX_SIZE) {
+        /* XXX: It is not easy to resize for all threads.  We support late-loaded
+         * libraries only up to the fixed per-thread array capacity.
+         */
+        REPORT_FATAL_ERROR_AND_EXIT(PRIVATE_LIBRARY_TLS_LIMIT_CROSSED, 3,
+                                    get_application_name(), get_application_pid(),
+                                    "Too many libaries with static TLS");
     }
     SELF_PROTECT_DATASEC(DATASEC_RARELY_PROT);
     LOG(GLOBAL, LOG_LOADER, 2, "TLS index for %s is %d\n", mod->name, opd->tls_idx);
     *index = opd->tls_idx;
+    /* Initialize the slot in every live thread's block now, while we hold
+     * privload_lock and before the library's entry points run for
+     * DLL_PROCESS_INIT: no library code can execute before this load
+     * completes, so every live thread's copy is in place before any use.
+     * Threads created later start with zeroed slots and initialize every
+     * module through the regular thread-init entry walk.
+     */
+    if (!mod->externally_loaded && should_swap_teb_static_tls())
+        privload_initialize_tls_existing_threads(mod);
 }
 
 /***************************************************************************/

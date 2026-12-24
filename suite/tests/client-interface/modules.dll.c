@@ -40,6 +40,24 @@
 static bool verbose = false;
 
 #ifdef WINDOWS
+#    define STATIC_TLS_INIT_VAL 0x5a5a1234
+
+typedef unsigned int (*tls_read_func_t)(void);
+typedef void (*tls_write_func_t)(unsigned int);
+
+static void *tls_thread_alive;
+static void *tls_thread_continue;
+static void *tls_thread_done;
+static tls_read_func_t late_tls_read;
+static tls_write_func_t late_tls_write;
+static int aux_lib_tested;
+static int late_tls_test_inserted;
+static int late_tls_test_started;
+static bool late_tls_checker_started;
+static client_id_t aux_client_id;
+#endif
+
+#ifdef WINDOWS
 static bool found_ordinal_import = false;
 #    define LIB_TO_LOOK_FOR "COMDLG32.dll"
 #else
@@ -187,6 +205,39 @@ module_unload_event(void *dcontext, const module_data_t *data)
         dr_fprintf(STDERR, "UNLOADED MODULE: %s\n", data->names.module_name);
 }
 
+#ifdef WINDOWS
+static void
+late_tls_thread_func(void *arg)
+{
+    unsigned int initial;
+
+    if (arg != NULL)
+        dr_fprintf(STDERR, "ERROR: unexpected late-TLS thread argument\n");
+    dr_event_signal(tls_thread_alive);
+    dr_event_wait(tls_thread_continue);
+    if (late_tls_read == NULL || late_tls_write == NULL) {
+        dr_fprintf(STDERR, "ERROR: late-TLS functions were not initialized\n");
+    } else {
+        initial = late_tls_read();
+        /* The loading thread mutates its own copy before releasing this thread.
+         * A correct per-thread copy still has the initial value here.
+         */
+        if (initial != STATIC_TLS_INIT_VAL) {
+            dr_fprintf(STDERR,
+                       "ERROR: pre-existing thread TLS starts at 0x%x instead of 0x%x\n",
+                       initial, STATIC_TLS_INIT_VAL);
+        } else {
+            late_tls_write(STATIC_TLS_INIT_VAL + 2);
+            if (late_tls_read() != STATIC_TLS_INIT_VAL + 2) {
+                dr_fprintf(STDERR,
+                           "ERROR: pre-existing thread TLS write did not stick\n");
+            }
+        }
+    }
+    dr_event_signal(tls_thread_done);
+}
+#endif
+
 static void
 test_aux_lib(client_id_t id)
 {
@@ -211,6 +262,19 @@ test_aux_lib(client_id_t id)
         dr_fprintf(STDERR, "ERROR printing to buffer\n");
         return;
     }
+
+#ifdef WINDOWS
+    /* The checker thread was created in the clean call, before the auxiliary
+     * library is loaded here.  This is the regression case for i#4030: the
+     * library's static TLS slot must be initialized even in threads that
+     * already passed thread init.  This routine itself runs from a clean
+     * call on an app thread, exercising the cache-context TEB swapping of
+     * ThreadLocalStoragePointer on a thread that also pre-exists the load.
+     */
+    if (late_tls_checker_started)
+        dr_event_wait(tls_thread_alive);
+#endif
+
     /* test loading an auxiliary library: just use another client lib */
     lib = dr_load_aux_library(buf, NULL, NULL);
     if (lib != NULL) {
@@ -222,9 +286,53 @@ test_aux_lib(client_id_t id)
             }
         } else
             dr_fprintf(STDERR, "ERROR: unable to find foo_export\n");
+#ifdef WINDOWS
+        late_tls_read = (tls_read_func_t)dr_lookup_aux_library_routine(lib, "tls_read");
+        late_tls_write =
+            (tls_write_func_t)dr_lookup_aux_library_routine(lib, "tls_write");
+        if (late_tls_read == NULL || late_tls_write == NULL) {
+            dr_fprintf(STDERR, "ERROR: unable to find late-TLS exports\n");
+        } else {
+            unsigned int initial = late_tls_read();
+            if (initial != STATIC_TLS_INIT_VAL) {
+                dr_fprintf(STDERR,
+                           "ERROR: loader thread TLS starts at 0x%x instead of 0x%x\n",
+                           initial, STATIC_TLS_INIT_VAL);
+            }
+            /* Mutate only the loading thread's copy.  The pre-existing thread
+             * must still observe STATIC_TLS_INIT_VAL.
+             */
+            late_tls_write(STATIC_TLS_INIT_VAL + 1);
+            if (late_tls_read() != STATIC_TLS_INIT_VAL + 1) {
+                dr_fprintf(STDERR, "ERROR: loader thread TLS write did not stick\n");
+            }
+        }
+#endif
     } else
         dr_fprintf(STDERR, "ERROR: unable to load %s\n", buf);
-    if (!dr_unload_aux_library(lib))
+
+#ifdef WINDOWS
+    if (late_tls_checker_started) {
+        dr_event_signal(tls_thread_continue);
+        dr_event_wait(tls_thread_done);
+        if (late_tls_read != NULL && late_tls_write != NULL &&
+            late_tls_read() != STATIC_TLS_INIT_VAL + 1) {
+            dr_fprintf(STDERR,
+                       "ERROR: loader thread TLS changed to 0x%x while testing the "
+                       "pre-existing thread\n",
+                       late_tls_read());
+        }
+    }
+    /* Both parties are past all event waits here, so destruction is safe. */
+    dr_event_destroy(tls_thread_alive);
+    dr_event_destroy(tls_thread_continue);
+    dr_event_destroy(tls_thread_done);
+    tls_thread_alive = NULL;
+    tls_thread_continue = NULL;
+    tls_thread_done = NULL;
+#endif
+
+    if (lib != NULL && !dr_unload_aux_library(lib))
         dr_fprintf(STDERR, "ERROR: unable to unload %s\n", buf);
 }
 
@@ -257,8 +365,59 @@ exit_event(void)
         !found_ordinal_import) {
         dr_fprintf(STDERR, "ERROR: Failed to find ordinal imports on Win7+\n");
     }
+    if (dr_atomic_load32(&aux_lib_tested) == 0)
+        dr_fprintf(STDERR, "ERROR: the late-loaded aux library test never ran\n");
 #endif /* WINDOWS */
 }
+
+#ifdef WINDOWS
+/* Runs in cache context on an app thread via the clean call inserted at the
+ * first basic block.  Blocking here is safe: no DynamoRIO locks are held
+ * while executing in the cache, unlike inside the bb event where a blocking
+ * wait can deadlock against thread synchronization.  Running the load and
+ * the TLS accessors on an app thread also exercises the fcache enter/exit
+ * TEB swapping of ThreadLocalStoragePointer, which a client-thread-only
+ * test would not cover.
+ */
+static void
+late_tls_test_clean_call(void)
+{
+    if (dr_atomic_add32_return_sum(&late_tls_test_started, 1) != 1)
+        return;
+    /* Create the checker thread before the auxiliary library is loaded inside
+     * test_aux_lib().  This is the regression case for i#4030: the library's
+     * static TLS slot must be initialized even in threads that already passed
+     * thread init.  The thread is not created in dr_init(): a client thread
+     * created during client init, before the application runs, fails the
+     * os.c thread_attach_setup() app-state assert on 32-bit Windows.  Creating
+     * it here still precedes the load, matches the established pattern of
+     * creating client threads once the application is running, and runs in
+     * cache context on an app thread where no DynamoRIO locks are held.
+     */
+    late_tls_checker_started = dr_create_client_thread(late_tls_thread_func, NULL);
+    if (!late_tls_checker_started)
+        dr_fprintf(STDERR, "ERROR: unable to create late-TLS test thread\n");
+    test_aux_lib(aux_client_id);
+    dr_atomic_add32_return_sum(&aux_lib_tested, 1);
+}
+
+static dr_emit_flags_t
+bb_event(void *drcontext, void *tag, instrlist_t *bb, bool for_trace, bool translating)
+{
+    /* Client threads cannot start executing before the application starts
+     * (i#2335), so we perform the late-load test once the application runs.
+     * We only insert a clean call here: creating threads or blocking inside
+     * this event can deadlock (the thread may be marked couldbelinking and
+     * hold bb_building_lock).
+     */
+    if (dr_atomic_load32(&late_tls_test_inserted) == 0 &&
+        dr_atomic_add32_return_sum(&late_tls_test_inserted, 1) == 1) {
+        dr_insert_clean_call(drcontext, bb, instrlist_first(bb),
+                             (void *)late_tls_test_clean_call, false, 0);
+    }
+    return DR_EMIT_DEFAULT;
+}
+#endif
 
 DR_EXPORT
 void
@@ -302,7 +461,21 @@ dr_init(client_id_t id)
     dr_register_module_load_event(module_load_event);
     dr_register_module_unload_event(module_unload_event);
     dr_register_exit_event(exit_event);
+#ifdef WINDOWS
+    aux_client_id = id;
+    /* The checker thread is created in the clean call below, before the
+     * auxiliary library is loaded (see the comment in
+     * late_tls_test_clean_call()).
+     */
+    tls_thread_alive = dr_event_create();
+    tls_thread_continue = dr_event_create();
+    tls_thread_done = dr_event_create();
+    late_tls_read = NULL;
+    late_tls_write = NULL;
+    dr_register_bb_event(bb_event);
+#else
     test_aux_lib(id);
+#endif
 }
 
 /* TODO - add more module interface tests. */

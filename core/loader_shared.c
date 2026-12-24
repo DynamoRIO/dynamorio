@@ -338,8 +338,10 @@ loader_make_exit_calls(dcontext_t *dcontext)
 app_pc
 locate_and_load_private_library(const char *name, bool reachable)
 {
+    app_pc res;
     DODEBUG(privload_recurse_cnt = 0;);
-    return privload_load_private_library(name, reachable);
+    res = privload_load_private_library(name, reachable);
+    return res;
 }
 
 /* Load private library for DR's client.  Must be passed a full path. */
