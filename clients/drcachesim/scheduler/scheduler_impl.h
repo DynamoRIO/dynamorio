@@ -993,7 +993,7 @@ protected:
     int
     record_type_canonicalize_addresses(RecordType &record);
 
-    void
+    virtual void
     update_next_record(output_ordinal_t output, RecordType &record);
 
     // Performs the actual injection of the kernel sequence.
