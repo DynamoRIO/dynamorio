@@ -2896,7 +2896,7 @@ sigcontext_to_mcontext(priv_mcontext_t *mc, sig_full_cxt_t *sc_full,
     if (TESTANY(DR_MC_CONTROL, flags)) {
         mc->pc = (void *)sc->SC_FIELD(sc_regs.pc);
         mc->sp = sc->SC_FIELD(sc_regs.sp);
-        mc->fcsr = sc->SC_FIELD(sc_fpregs.f.fcsr);
+        mc->fcsr = sc->SC_FIELD(sc_fpregs.d.fcsr);
     }
 #elif defined(AARCH64)
     if (TESTANY(DR_MC_INTEGER, flags)) {
@@ -3026,7 +3026,7 @@ mcontext_to_sigcontext(sig_full_cxt_t *sc_full, priv_mcontext_t *mc,
     if (TESTANY(DR_MC_CONTROL, flags)) {
         sc->SC_FIELD(sc_regs.pc) = (ptr_uint_t)mc->pc;
         sc->SC_FIELD(sc_regs.sp) = mc->sp;
-        sc->SC_FIELD(sc_fpregs.f.fcsr) = mc->fcsr;
+        sc->SC_FIELD(sc_fpregs.d.fcsr) = mc->fcsr;
     }
 #elif defined(AARCH64)
     if (TESTANY(DR_MC_INTEGER, flags)) {
@@ -9004,3 +9004,21 @@ handle_nudge_signal(dcontext_t *dcontext, kernel_siginfo_t *siginfo,
 
     return false; /* do not pass to app */
 }
+
+#if defined(STANDALONE_UNIT_TEST) && defined(LINUX) && defined(RISCV64)
+void
+unit_test_riscv64_signal_fcsr(void)
+{
+    sigcontext_t sc = { 0 };
+    sig_full_cxt_t full = { &sc, NULL };
+    priv_mcontext_t mc = { 0 };
+
+    sc.sc_fpregs.d.fcsr = 0x21;
+    sigcontext_to_mcontext(&mc, &full, DR_MC_CONTROL);
+    EXPECT(mc.fcsr, 0x21);
+
+    mc.fcsr = 0x42;
+    mcontext_to_sigcontext(&full, &mc, DR_MC_CONTROL);
+    EXPECT(sc.sc_fpregs.d.fcsr, 0x42);
+}
+#endif
