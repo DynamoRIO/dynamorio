@@ -264,7 +264,7 @@ test_aux_lib(client_id_t id)
     }
 
 #ifdef WINDOWS
-    /* The checker thread was created in dr_init(), before the auxiliary
+    /* The checker thread was created in the clean call, before the auxiliary
      * library is loaded here.  This is the regression case for i#4030: the
      * library's static TLS slot must be initialized even in threads that
      * already passed thread init.  This routine itself runs from a clean
@@ -384,6 +384,19 @@ late_tls_test_clean_call(void)
 {
     if (dr_atomic_add32_return_sum(&late_tls_test_started, 1) != 1)
         return;
+    /* Create the checker thread before the auxiliary library is loaded inside
+     * test_aux_lib().  This is the regression case for i#4030: the library's
+     * static TLS slot must be initialized even in threads that already passed
+     * thread init.  The thread is not created in dr_init(): a client thread
+     * created during client init, before the application runs, fails the
+     * os.c thread_attach_setup() app-state assert on 32-bit Windows.  Creating
+     * it here still precedes the load, matches the established pattern of
+     * creating client threads once the application is running, and runs in
+     * cache context on an app thread where no DynamoRIO locks are held.
+     */
+    late_tls_checker_started = dr_create_client_thread(late_tls_thread_func, NULL);
+    if (!late_tls_checker_started)
+        dr_fprintf(STDERR, "ERROR: unable to create late-TLS test thread\n");
     test_aux_lib(aux_client_id);
     dr_atomic_add32_return_sum(&aux_lib_tested, 1);
 }
@@ -450,21 +463,15 @@ dr_init(client_id_t id)
     dr_register_exit_event(exit_event);
 #ifdef WINDOWS
     aux_client_id = id;
-    /* Create the checker thread before the auxiliary library is loaded.  This
-     * is the regression case for i#4030: the library's static TLS slot must
-     * be initialized even in threads that already passed thread init.
-     * Client threads cannot start executing before the application starts
-     * (i#2335), so it is safe to create the thread here; the load itself is
-     * triggered by a clean call inserted at the first basic block.
+    /* The checker thread is created in the clean call below, before the
+     * auxiliary library is loaded (see the comment in
+     * late_tls_test_clean_call()).
      */
     tls_thread_alive = dr_event_create();
     tls_thread_continue = dr_event_create();
     tls_thread_done = dr_event_create();
     late_tls_read = NULL;
     late_tls_write = NULL;
-    late_tls_checker_started = dr_create_client_thread(late_tls_thread_func, NULL);
-    if (!late_tls_checker_started)
-        dr_fprintf(STDERR, "ERROR: unable to create late-TLS test thread\n");
     dr_register_bb_event(bb_event);
 #else
     test_aux_lib(id);
