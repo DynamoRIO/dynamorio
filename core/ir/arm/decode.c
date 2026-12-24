@@ -55,7 +55,6 @@
  *   widely varying unpredictable conditions when pc or lr is used:
  *   xref notes at the top of table_a32_pred.c.
  */
-/* XXX i#1569: add A64 support: for now just A32 */
 
 /* Global data structure to track the decode state,
  * it should be only used for drdecodelib or early init/late exit.
