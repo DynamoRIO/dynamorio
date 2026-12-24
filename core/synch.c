@@ -2272,6 +2272,10 @@ detach_on_permanent_stack(bool internal, bool do_cleanup, dr_stats_t *drstats)
         if (threads[i]->dcontext == my_dcontext) {
             my_idx = i;
             my_tr = threads[i];
+#ifdef UNIX
+            if (my_dcontext != NULL)
+                detach_finalize_translation(my_tr, get_mcontext(my_dcontext));
+#endif
             continue;
         } else if (IS_CLIENT_THREAD(threads[i]->dcontext)) {
             /* i#297 we will kill client-owned threads later after app exit events
@@ -2437,6 +2441,7 @@ detach_externally_on_new_stack(void)
             DEBUG_DECLARE(ok =)
             translate_mcontext(threads[i], &my_mcontext, true /*restore mem*/,
                                NULL /*f*/);
+            detach_finalize_translation(threads[i], &my_mcontext);
             continue;
         } else if (IS_CLIENT_THREAD(threads[i]->dcontext)) {
             /* i#297 we will kill client-owned threads later after app exit events

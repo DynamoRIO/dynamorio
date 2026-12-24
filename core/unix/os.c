@@ -3112,7 +3112,12 @@ detach_do_not_translate(thread_record_t *tr)
 void
 detach_finalize_translation(thread_record_t *tr, priv_mcontext_t *mc)
 {
-    /* Nothing to do. */
+#if defined(LINUX) && !defined(LINUX_KERNEL)
+    /* Clear any lingering DR-allocated rseq_cs pointer before the thread resumes
+     * natively and DR frees its rseq_cs records.
+     */
+    rseq_thread_detach(tr->dcontext);
+#endif
 }
 
 void

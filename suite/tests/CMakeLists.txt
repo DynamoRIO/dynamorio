@@ -6533,6 +6533,15 @@ if (UNIX)
     # Test non-compliant code with our workaround flag.
     tobuild_ops(linux.rseq_disable linux/rseq_disable.c "-disable_rseq" "")
     disable_glibc_rseq(api.rseq_disable)
+
+    if (X86)
+      # i#8403: Test repeated attach/detach with drmemtrace while threads execute rseq.
+      tobuild_api(api.detach_rseq api/detach_rseq.cpp "" "" OFF ON OFF)
+      link_with_pthread(api.detach_rseq)
+      use_DynamoRIO_static_client(api.detach_rseq drmemtrace_nomain)
+      use_DynamoRIO_drmemtrace_tracer(api.detach_rseq)
+      disable_glibc_rseq(api.detach_rseq)
+    endif ()
   endif ()
   # Test Linux brk emulation.
   if (LINUX)

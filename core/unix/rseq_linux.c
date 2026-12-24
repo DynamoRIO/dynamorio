@@ -220,6 +220,24 @@ rseq_thread_attach(dcontext_t *dcontext)
     dcontext->next_tag = info->handler;
 }
 
+void
+rseq_thread_detach(dcontext_t *dcontext)
+{
+    if (!rseq_enabled || dcontext == NULL || IS_CLIENT_THREAD(dcontext))
+        return;
+    ASSERT(rseq_tls_offset != 0);
+    /* Called by the detaching thread on behalf of any target thread, so we must
+     * read the target thread's app TLS base from its dcontext rather than the
+     * current thread's segment register.
+     */
+    byte *base = (byte *)os_get_app_tls_base(dcontext, TLS_REG_LIB);
+    if (base == NULL)
+        return;
+    struct rseq *app_rseq = (struct rseq *)(base + rseq_tls_offset);
+    if (is_dynamo_address((byte *)(ptr_uint_t)app_rseq->rseq_cs))
+        app_rseq->rseq_cs = 0;
+}
+
 bool
 rseq_get_region_info(app_pc pc, app_pc *start DR_PARAM_OUT, app_pc *end DR_PARAM_OUT,
                      app_pc *handler DR_PARAM_OUT, bool **reg_written DR_PARAM_OUT,

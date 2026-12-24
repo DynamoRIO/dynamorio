@@ -1310,54 +1310,14 @@ mangle_rseq_insert_native_sequence(dcontext_t *dcontext, instrlist_t *ilist,
      * restore app state before this native invocation.
      */
 
-    /* Create a scratch register. Use slot 1 to avoid conflict with segment
-     * mangling below.
-     */
-    save_tls_or_dc(dcontext, ilist, insert_at, scratch_reg, TLS_REG1_SLOT, REG1_OFFSET);
-    /* Restore the entry state we preserved earlier. */
-    if (reg_written_count > 0) {
-        if (SCRATCH_ALWAYS_TLS())
-            insert_get_mcontext_base(dcontext, ilist, insert_at, scratch_reg);
-        else {
-            insert_mov_immed_ptrsz(dcontext, (ptr_int_t)dcontext,
-                                   opnd_create_reg(scratch_reg), ilist, insert_at, NULL,
-                                   NULL);
-        }
-        int i;
-        for (i = 0; i < DR_NUM_GPR_REGS; i++) {
-            if (reg_written[i]) {
-                /* XXX: Keep this consistent with instr_is_rseq_load() in translate.c. */
-                size_t offs = offsetof(dcontext_t, rseq_entry_state) + sizeof(reg_t) * i;
-#    ifdef AARCH64
-                if (DR_REG_START_GPR + (reg_id_t)i == DR_REG_SP) {
-                    /* Unfortunately SP cannot be directly loaded into. */
-                    reg_id_t scratch2 = scratch_reg == DR_REG_X0 ? DR_REG_X1 : DR_REG_X0;
-                    save_tls_or_dc(dcontext, ilist, insert_at, scratch2, TLS_REG1_SLOT,
-                                   REG1_OFFSET);
-                    PRE(ilist, insert_at,
-                        XINST_CREATE_load(dcontext, opnd_create_reg(scratch2),
-                                          OPND_CREATE_MEMPTR(scratch_reg, offs)));
-                    PRE(ilist, insert_at,
-                        XINST_CREATE_move(dcontext, opnd_create_reg(DR_REG_SP),
-                                          opnd_create_reg(scratch2)));
-                    restore_tls_or_dc(dcontext, ilist, insert_at, scratch2, TLS_REG1_SLOT,
-                                      REG1_OFFSET);
-                    continue;
-                }
-#    endif
-                PRE(ilist, insert_at,
-                    XINST_CREATE_load(dcontext,
-                                      opnd_create_reg(DR_REG_START_GPR + (reg_id_t)i),
-                                      OPND_CREATE_MEMPTR(scratch_reg, offs)));
-            }
-        }
-    }
-
     instr_t *label_start = mangle_rseq_create_label(dcontext, DR_RSEQ_LABEL_START, 0);
     instr_t *label_end = mangle_rseq_create_label(dcontext, DR_RSEQ_LABEL_END, 0);
     instr_t *label_abort = mangle_rseq_create_label(dcontext, DR_RSEQ_LABEL_ABORT, 0);
 
     /* Create an exit cti targeting the abort handler, to use as our handler.
+     * Place this before spilling scratch_reg so the skip_abort jump does not
+     * sit inside scratch_reg's spill region and reset register spill tracking
+     * during state translation (translate_walk_track_post_instr).
      * XXX: I'd like to use DO_NOT_EMIT but that's not supported for regular
      * blocks and so we pay the cost of a little jump.
      * The jump helps with the signature data we embed in any case.
@@ -1393,6 +1353,76 @@ mangle_rseq_insert_native_sequence(dcontext_t *dcontext, instrlist_t *ilist,
     instrlist_preinsert(ilist, insert_at, abort_exit);
     PRE(ilist, insert_at, skip_abort);
 
+    /* If scratch_reg itself was written in the rseq region (all DR scratch regs
+     * were written), restore its entry state first using a second scratch register
+     * so that saving scratch_reg to TLS_REG1_SLOT below preserves the entry value.
+     */
+    if (reg_written[scratch_reg - DR_REG_START_GPR]) {
+        reg_id_t scratch2 = (scratch_reg == SCRATCH_REG0) ? SCRATCH_REG2 : SCRATCH_REG0;
+        save_tls_or_dc(dcontext, ilist, insert_at, scratch2, TLS_REG2_SLOT,
+                       SCRATCH_REG2_OFFS);
+        if (SCRATCH_ALWAYS_TLS())
+            insert_get_mcontext_base(dcontext, ilist, insert_at, scratch2);
+        else {
+            insert_mov_immed_ptrsz(dcontext, (ptr_int_t)dcontext,
+                                   opnd_create_reg(scratch2), ilist, insert_at, NULL,
+                                   NULL);
+        }
+        size_t offs = offsetof(dcontext_t, rseq_entry_state) +
+            sizeof(reg_t) * (scratch_reg - DR_REG_START_GPR);
+        PRE(ilist, insert_at,
+            XINST_CREATE_load(dcontext, opnd_create_reg(scratch_reg),
+                              OPND_CREATE_MEMPTR(scratch2, offs)));
+        restore_tls_or_dc(dcontext, ilist, insert_at, scratch2, TLS_REG2_SLOT,
+                          SCRATCH_REG2_OFFS);
+    }
+
+    /* Create a scratch register. Use slot 1 to avoid conflict with segment
+     * mangling below.
+     */
+    save_tls_or_dc(dcontext, ilist, insert_at, scratch_reg, TLS_REG1_SLOT, REG1_OFFSET);
+    /* Restore the entry state we preserved earlier. */
+    if (reg_written_count > (reg_written[scratch_reg - DR_REG_START_GPR] ? 1 : 0)) {
+        if (SCRATCH_ALWAYS_TLS())
+            insert_get_mcontext_base(dcontext, ilist, insert_at, scratch_reg);
+        else {
+            insert_mov_immed_ptrsz(dcontext, (ptr_int_t)dcontext,
+                                   opnd_create_reg(scratch_reg), ilist, insert_at, NULL,
+                                   NULL);
+        }
+        int i;
+        for (i = 0; i < DR_NUM_GPR_REGS; i++) {
+            if (reg_written[i] && DR_REG_START_GPR + (reg_id_t)i != scratch_reg) {
+                /* XXX: Keep this consistent with instr_is_rseq_mangling() in translate.c.
+                 */
+                size_t offs = offsetof(dcontext_t, rseq_entry_state) + sizeof(reg_t) * i;
+#    ifdef AARCH64
+                if (DR_REG_START_GPR + (reg_id_t)i == DR_REG_SP) {
+                    /* Unfortunately SP cannot be directly loaded into.  Use
+                     * TLS_REG2_SLOT since scratch_reg is already saved in TLS_REG1_SLOT.
+                     */
+                    reg_id_t scratch2 = scratch_reg == DR_REG_X0 ? DR_REG_X1 : DR_REG_X0;
+                    save_tls_or_dc(dcontext, ilist, insert_at, scratch2, TLS_REG2_SLOT,
+                                   SCRATCH_REG2_OFFS);
+                    PRE(ilist, insert_at,
+                        XINST_CREATE_load(dcontext, opnd_create_reg(scratch2),
+                                          OPND_CREATE_MEMPTR(scratch_reg, offs)));
+                    PRE(ilist, insert_at,
+                        XINST_CREATE_move(dcontext, opnd_create_reg(DR_REG_SP),
+                                          opnd_create_reg(scratch2)));
+                    restore_tls_or_dc(dcontext, ilist, insert_at, scratch2, TLS_REG2_SLOT,
+                                      SCRATCH_REG2_OFFS);
+                    continue;
+                }
+#    endif
+                PRE(ilist, insert_at,
+                    XINST_CREATE_load(dcontext,
+                                      opnd_create_reg(DR_REG_START_GPR + (reg_id_t)i),
+                                      OPND_CREATE_MEMPTR(scratch_reg, offs)));
+            }
+        }
+    }
+
     /* Point this thread's struct rseq ptr at an rseq_cs which points at the bounds
      * of this fragment's region.  We want to create a new rseq_cs, point at it
      * here, and finalize it in mangle_rseq_finalize(), but allocating memory here
@@ -1423,13 +1453,32 @@ mangle_rseq_insert_native_sequence(dcontext_t *dcontext, instrlist_t *ilist,
         mangle_rseq_create_label(dcontext, DR_RSEQ_LABEL_CS, immed_count);
     PRE(ilist, immed_first /*prior to immeds*/, label_rseq_cs);
 #    ifdef X86
-    /* We need to mangle this segment ref, and all of the subsequent local copy. */
-    instr_t *start_mangling = XINST_CREATE_store(
-        dcontext,
-        opnd_create_far_base_disp(LIB_SEG_TLS, DR_REG_NULL, DR_REG_NULL, 0,
-                                  rseq_get_tls_ptr_offset(), OPSZ_PTR),
-        opnd_create_reg(scratch_reg));
-    instrlist_preinsert(ilist, insert_at, start_mangling);
+    /* Emit the rseq_cs TLS store inline (handling private_loader segment mangling
+     * directly) so mangle_seg_ref() does not attach a mangling epilogue inside
+     * scratch_reg's spill region.  Mangling continues at label_start below.
+     */
+    if (INTERNAL_OPTION(mangle_app_seg) && INTERNAL_OPTION(private_loader)) {
+        reg_id_t scratch2 = (scratch_reg == SCRATCH_REG0) ? SCRATCH_REG2 : SCRATCH_REG0;
+        ushort slot2 = (scratch_reg == SCRATCH_REG0) ? TLS_REG2_SLOT : TLS_REG0_SLOT;
+        PRE(ilist, insert_at, instr_create_save_to_tls(dcontext, scratch2, slot2));
+        PRE(ilist, insert_at,
+            instr_create_restore_from_tls(dcontext, scratch2,
+                                          os_get_app_tls_base_offset(LIB_SEG_TLS)));
+        PRE(ilist, insert_at,
+            XINST_CREATE_store(dcontext,
+                               opnd_create_base_disp(scratch2, DR_REG_NULL, 0,
+                                                     rseq_get_tls_ptr_offset(), OPSZ_PTR),
+                               opnd_create_reg(scratch_reg)));
+        PRE(ilist, insert_at, instr_create_restore_from_tls(dcontext, scratch2, slot2));
+    } else {
+        PRE(ilist, insert_at,
+            XINST_CREATE_store(
+                dcontext,
+                opnd_create_far_base_disp(LIB_SEG_TLS, DR_REG_NULL, DR_REG_NULL, 0,
+                                          rseq_get_tls_ptr_offset(), OPSZ_PTR),
+                opnd_create_reg(scratch_reg)));
+    }
+    instr_t *start_mangling = label_start;
 #    elif defined(RISCV64)
     /* XXX i#3544: Not implemented */
     ASSERT_NOT_IMPLEMENTED(false);
@@ -1473,6 +1522,7 @@ mangle_rseq_insert_native_sequence(dcontext_t *dcontext, instrlist_t *ilist,
     PRE(ilist, insert_at, label_start);
     while (pc < end) {
         instr_t *copy = instr_create(dcontext);
+        app_pc orig_pc = pc;
         pc = decode(dcontext, pc, copy);
         if (pc == NULL) {
             REPORT_FATAL_ERROR_AND_EXIT(RSEQ_BEHAVIOR_UNSUPPORTED, 3,
@@ -1480,7 +1530,9 @@ mangle_rseq_insert_native_sequence(dcontext_t *dcontext, instrlist_t *ilist,
                                         "Invalid instruction inside rseq region");
             ASSERT_NOT_REACHED();
         }
-        generic_hash_add(dcontext, pc2instr, (ptr_uint_t)get_app_instr_xl8(copy), copy);
+        if (instrlist_get_translation_target(ilist) != NULL)
+            instr_set_translation(copy, orig_pc);
+        generic_hash_add(dcontext, pc2instr, (ptr_uint_t)orig_pc, copy);
         /* Make intra-region branches meta; all others are exit ctis. */
         if ((instr_is_cbr(copy) || instr_is_ubr(copy)) &&
             opnd_is_pc(instr_get_target(copy))) {
@@ -1499,12 +1551,14 @@ mangle_rseq_insert_native_sequence(dcontext_t *dcontext, instrlist_t *ilist,
              * the target part of the sequence, leading to app errors.
              */
             uint exit_type = instr_branch_type(copy);
-            byte *pc = get_ibl_routine(
+            byte *ibl_pc = get_ibl_routine(
                 dcontext, get_ibl_entry_type(exit_type),
                 TESTANY(FRAG_IS_TRACE, *flags) ? DEFAULT_IBL_TRACE() : DEFAULT_IBL_BB(),
                 get_ibl_branch_type(copy));
-            instr_t *exit = XINST_CREATE_jump(dcontext, opnd_create_pc(pc));
+            instr_t *exit = XINST_CREATE_jump(dcontext, opnd_create_pc(ibl_pc));
             instr_exit_branch_set_type(exit, exit_type);
+            if (instrlist_get_translation_target(ilist) != NULL)
+                instr_set_translation(exit, orig_pc);
             instrlist_preinsert(ilist, insert_at, exit);
         }
 #    if defined(DEBUG) && defined(X86)
@@ -1556,14 +1610,34 @@ mangle_rseq_insert_native_sequence(dcontext_t *dcontext, instrlist_t *ilist,
      * For midpoint exits above, it's not easy to insert this clear directly.
      * Instead, we rely on rseq_shared_fragment_flushtime_update() and
      * rseq_remove_fragment() to clear the pointer before rseq_cs is freed.
+     * Set the translation target to post-commit "end" (outside [start, end)) so an
+     * async signal or detach here does not re-run the already-committed sequence.
      */
+    app_pc prev_xl8 = instrlist_get_translation_target(ilist);
+    if (prev_xl8 != NULL)
+        instrlist_set_translation_target(ilist, end);
 #    ifdef X86
-    instrlist_preinsert(ilist, insert_at,
-                        XINST_CREATE_store(dcontext,
-                                           opnd_create_far_base_disp(
-                                               LIB_SEG_TLS, DR_REG_NULL, DR_REG_NULL, 0,
-                                               rseq_get_tls_ptr_offset(), OPSZ_PTR),
-                                           OPND_CREATE_INT32(0)));
+    if (INTERNAL_OPTION(mangle_app_seg) && INTERNAL_OPTION(private_loader)) {
+        PRE(ilist, insert_at,
+            instr_create_save_to_tls(dcontext, SCRATCH_REG0, TLS_REG0_SLOT));
+        PRE(ilist, insert_at,
+            instr_create_restore_from_tls(dcontext, SCRATCH_REG0,
+                                          os_get_app_tls_base_offset(LIB_SEG_TLS)));
+        PRE(ilist, insert_at,
+            XINST_CREATE_store(dcontext,
+                               opnd_create_base_disp(SCRATCH_REG0, DR_REG_NULL, 0,
+                                                     rseq_get_tls_ptr_offset(), OPSZ_PTR),
+                               OPND_CREATE_INT32(0)));
+        PRE(ilist, insert_at,
+            instr_create_restore_from_tls(dcontext, SCRATCH_REG0, TLS_REG0_SLOT));
+    } else {
+        PRE(ilist, insert_at,
+            XINST_CREATE_store(
+                dcontext,
+                opnd_create_far_base_disp(LIB_SEG_TLS, DR_REG_NULL, DR_REG_NULL, 0,
+                                          rseq_get_tls_ptr_offset(), OPSZ_PTR),
+                OPND_CREATE_INT32(0)));
+    }
 #    elif defined(RISCV64)
     /* XXX i#3544: Not implemented */
     ASSERT_NOT_IMPLEMENTED(false);
@@ -1580,8 +1654,7 @@ mangle_rseq_insert_native_sequence(dcontext_t *dcontext, instrlist_t *ilist,
 #        endif
     disp = mangle_rseq_adjust_tls_base(dcontext, ilist, insert_at, scratch2,
                                        rseq_get_tls_ptr_offset());
-    instrlist_preinsert(
-        ilist, insert_at,
+    PRE(ilist, insert_at,
         XINST_CREATE_store(
             dcontext, opnd_create_base_disp(scratch2, DR_REG_NULL, 0, disp, OPSZ_PTR),
             opnd_create_reg(IF_AARCH64_ELSE(DR_REG_XZR, scratch_reg))));
@@ -1592,6 +1665,8 @@ mangle_rseq_insert_native_sequence(dcontext_t *dcontext, instrlist_t *ilist,
     PRE(ilist, insert_at,
         instr_create_restore_from_tls(dcontext, scratch2, TLS_REG2_SLOT));
 #    endif
+    if (prev_xl8 != NULL)
+        instrlist_set_translation_target(ilist, prev_xl8);
 
     DOLOG(4, LOG_INTERP, {
         LOG(THREAD, LOG_INTERP, 4, "New ilist for rseq:\n");
@@ -1672,14 +1747,15 @@ mangle_rseq_nop_store(dcontext_t *dcontext, instrlist_t *ilist, instr_t *instr,
 /* Returns whether it destroyed "instr".  May modify next_instr. */
 static bool
 mangle_rseq(dcontext_t *dcontext, instrlist_t *ilist, instr_t *instr,
-            DR_PARAM_INOUT instr_t **next_instr, uint *flags DR_PARAM_OUT)
+            DR_PARAM_INOUT instr_t **next_instr, uint *flags DR_PARAM_OUT,
+            app_pc *last_rseq_saved_start)
 {
     int i;
     app_pc pc = get_app_instr_xl8(instr);
     app_pc start, end, handler;
     bool *reg_written;
     int reg_written_size;
-    reg_id_t scratch_reg = DR_REG_START_GPR;
+    reg_id_t scratch_reg = DR_REG_NULL;
 #    ifdef ARM
     ASSERT_NOT_TESTED();
 #    endif
@@ -1692,23 +1768,23 @@ mangle_rseq(dcontext_t *dcontext, instrlist_t *ilist, instr_t *instr,
     ASSERT(reg_written_size == DR_NUM_GPR_REGS);
     int reg_written_count = 0;
     for (i = 0; i < DR_NUM_GPR_REGS; i++) {
+        reg_id_t reg = DR_REG_START_GPR + (reg_id_t)i;
         if (reg_written[i]) {
-            /* For simplicity we avoid our scratch being a register we're preserving. */
-            if (DR_REG_START_GPR + (reg_id_t)i == scratch_reg)
-                scratch_reg++;
             reg_written_count++;
+        } else if (scratch_reg == DR_REG_NULL && reg_spill_tls_offs(reg) != -1) {
+            /* Pick a DR scratch register (so state translation tracks its spill)
+             * that is not written by the rseq region.
+             */
+            scratch_reg = reg;
         }
     }
-    if (scratch_reg == DR_NUM_GPR_REGS) {
-        /* We could handle this by an xchg or sthg but it seems so rare, and given
-         * that we already have so many rseq limitations, I'm bailing on it.
+    if (scratch_reg == DR_REG_NULL) {
+        /* All DR scratch registers are written in the rseq region; fall back to
+         * SCRATCH_REG0 and save/restore its entry state using a second scratch.
          */
-        REPORT_FATAL_ERROR_AND_EXIT(
-            RSEQ_BEHAVIOR_UNSUPPORTED, 3, get_application_name(), get_application_pid(),
-            "Rseq sequence writes every general-purpose register");
-        ASSERT_NOT_REACHED();
+        scratch_reg = SCRATCH_REG0;
     }
-    if (pc == start && reg_written_count > 0) {
+    if (pc == start && reg_written_count > 0 && *last_rseq_saved_start != start) {
         /* Preserve any input register state that will be re-set-up by the abort
          * handler on a restart.  We directly invoke start on a restart to make it
          * easier to use a copy of the code, and to support non-restarting handlers.
@@ -1719,43 +1795,74 @@ mangle_rseq(dcontext_t *dcontext, instrlist_t *ilist, instr_t *instr,
          * implementation, all values are native (i.e., in registers) at block start, so
          * we're ok for now, but we may want some kind of barrier API in the future.
          */
+        /* We use instrlist_first(), which places this code before the drbbdup dispatch
+         * and copies. This is why we use last_rseq_saved_start, to avoid replicating
+         * this code with multiple identical copies at the top of the fragment.
+         */
+        *last_rseq_saved_start = start;
         instr_t *first = instrlist_first(ilist);
-        save_tls_or_dc(dcontext, ilist, first, scratch_reg, TLS_REG0_SLOT, REG0_OFFSET);
-        if (SCRATCH_ALWAYS_TLS()) {
-            insert_get_mcontext_base(dcontext, ilist, first, scratch_reg);
-        } else {
-            insert_mov_immed_ptrsz(dcontext, (ptr_int_t)dcontext,
-                                   opnd_create_reg(scratch_reg), ilist, first, NULL,
-                                   NULL);
-        }
-        for (i = 0; i < DR_NUM_GPR_REGS; i++) {
-            if (reg_written[i]) {
-                size_t offs = offsetof(dcontext_t, rseq_entry_state) + sizeof(reg_t) * i;
-#    ifdef AARCH64
-                if (DR_REG_START_GPR + (reg_id_t)i == DR_REG_SP) {
-                    /* Unfortunately SP cannot be directly stored. */
-                    reg_id_t scratch2 = scratch_reg == DR_REG_X0 ? DR_REG_X1 : DR_REG_X0;
-                    save_tls_or_dc(dcontext, ilist, first, scratch2, TLS_REG1_SLOT,
-                                   REG1_OFFSET);
-                    PRE(ilist, first,
-                        XINST_CREATE_move(dcontext, opnd_create_reg(scratch2),
-                                          opnd_create_reg(DR_REG_SP)));
-                    PRE(ilist, first,
-                        XINST_CREATE_store(dcontext,
-                                           OPND_CREATE_MEMPTR(scratch_reg, offs),
-                                           opnd_create_reg(scratch2)));
-                    restore_tls_or_dc(dcontext, ilist, first, scratch2, TLS_REG1_SLOT,
-                                      REG1_OFFSET);
-                    continue;
-                }
-#    endif
-                PRE(ilist, first,
-                    XINST_CREATE_store(dcontext, OPND_CREATE_MEMPTR(scratch_reg, offs),
-                                       opnd_create_reg(DR_REG_START_GPR + (reg_id_t)i)));
+        if (reg_written[scratch_reg - DR_REG_START_GPR]) {
+            reg_id_t scratch2 =
+                (scratch_reg == SCRATCH_REG0) ? SCRATCH_REG2 : SCRATCH_REG0;
+            save_tls_or_dc(dcontext, ilist, first, scratch2, TLS_REG2_SLOT,
+                           SCRATCH_REG2_OFFS);
+            if (SCRATCH_ALWAYS_TLS()) {
+                insert_get_mcontext_base(dcontext, ilist, first, scratch2);
+            } else {
+                insert_mov_immed_ptrsz(dcontext, (ptr_int_t)dcontext,
+                                       opnd_create_reg(scratch2), ilist, first, NULL,
+                                       NULL);
             }
+            size_t offs = offsetof(dcontext_t, rseq_entry_state) +
+                sizeof(reg_t) * (scratch_reg - DR_REG_START_GPR);
+            PRE(ilist, first,
+                XINST_CREATE_store(dcontext, OPND_CREATE_MEMPTR(scratch2, offs),
+                                   opnd_create_reg(scratch_reg)));
+            restore_tls_or_dc(dcontext, ilist, first, scratch2, TLS_REG2_SLOT,
+                              SCRATCH_REG2_OFFS);
         }
-        restore_tls_or_dc(dcontext, ilist, first, scratch_reg, TLS_REG0_SLOT,
-                          REG0_OFFSET);
+        if (reg_written_count > (reg_written[scratch_reg - DR_REG_START_GPR] ? 1 : 0)) {
+            save_tls_or_dc(dcontext, ilist, first, scratch_reg, TLS_REG0_SLOT,
+                           REG0_OFFSET);
+            if (SCRATCH_ALWAYS_TLS()) {
+                insert_get_mcontext_base(dcontext, ilist, first, scratch_reg);
+            } else {
+                insert_mov_immed_ptrsz(dcontext, (ptr_int_t)dcontext,
+                                       opnd_create_reg(scratch_reg), ilist, first, NULL,
+                                       NULL);
+            }
+            for (i = 0; i < DR_NUM_GPR_REGS; i++) {
+                if (reg_written[i] && DR_REG_START_GPR + (reg_id_t)i != scratch_reg) {
+                    size_t offs =
+                        offsetof(dcontext_t, rseq_entry_state) + sizeof(reg_t) * i;
+#    ifdef AARCH64
+                    if (DR_REG_START_GPR + (reg_id_t)i == DR_REG_SP) {
+                        /* Unfortunately SP cannot be directly stored. */
+                        reg_id_t scratch2 =
+                            scratch_reg == DR_REG_X0 ? DR_REG_X1 : DR_REG_X0;
+                        save_tls_or_dc(dcontext, ilist, first, scratch2, TLS_REG1_SLOT,
+                                       REG1_OFFSET);
+                        PRE(ilist, first,
+                            XINST_CREATE_move(dcontext, opnd_create_reg(scratch2),
+                                              opnd_create_reg(DR_REG_SP)));
+                        PRE(ilist, first,
+                            XINST_CREATE_store(dcontext,
+                                               OPND_CREATE_MEMPTR(scratch_reg, offs),
+                                               opnd_create_reg(scratch2)));
+                        restore_tls_or_dc(dcontext, ilist, first, scratch2, TLS_REG1_SLOT,
+                                          REG1_OFFSET);
+                        continue;
+                    }
+#    endif
+                    PRE(ilist, first,
+                        XINST_CREATE_store(
+                            dcontext, OPND_CREATE_MEMPTR(scratch_reg, offs),
+                            opnd_create_reg(DR_REG_START_GPR + (reg_id_t)i)));
+                }
+            }
+            restore_tls_or_dc(dcontext, ilist, first, scratch_reg, TLS_REG0_SLOT,
+                              REG0_OFFSET);
+        }
     }
     bool is_final_instr = false;
     int len = instr_length(dcontext, instr);
@@ -1903,6 +2010,9 @@ d_r_mangle(dcontext_t *dcontext, instrlist_t *ilist, uint *flags DR_PARAM_INOUT,
            bool mangle_calls, bool record_translation)
 {
     instr_t *instr, *next_instr;
+#if defined(LINUX) && !defined(LINUX_KERNEL)
+    app_pc last_rseq_saved_start = NULL;
+#endif
 #ifdef WINDOWS
     bool ignorable_sysenter = DYNAMO_OPTION(ignore_syscalls) &&
         DYNAMO_OPTION(ignore_syscalls_follow_sysenter) &&
@@ -1989,7 +2099,8 @@ d_r_mangle(dcontext_t *dcontext, instrlist_t *ilist, uint *flags DR_PARAM_INOUT,
             !vmvector_empty(d_r_rseq_areas)) {
             app_pc pc = get_app_instr_xl8(instr);
             if (vmvector_overlap(d_r_rseq_areas, pc, pc + 1)) {
-                if (mangle_rseq(dcontext, ilist, instr, &next_instr, flags))
+                if (mangle_rseq(dcontext, ilist, instr, &next_instr, flags,
+                                &last_rseq_saved_start))
                     continue; /* instr was destroyed */
             }
         }

@@ -2206,6 +2206,27 @@ drbbdup_event_restore_state(void *drcontext, bool restore_memory,
     bool found_copy = false;
     for (instr_t *inst = instrlist_first(info->fragment_info.ilist); inst != NULL;
          inst = instr_get_next(inst)) {
+        if (drbbdup_is_at_label(inst, DRBBDUP_LABEL_START)) {
+            /* Remember the top slots and re-use them for each copy.  This label is
+             * before the next dispatch, but that is what we want as this is the target
+             * of the prior no-match dispatch.  Process this label before checking
+             * raw_mcontext->pc so a fault at the first instruction of a copy sees
+             * top_slots and the right containing copy.
+             */
+            LOG(drcontext, DR_LOG_ALL, 4, "%s: start label at %p\n", __FUNCTION__, pc);
+            containing_copy_start_pc = pc;
+            containing_copy_start_instr = inst;
+            if (!found_copy) {
+                found_copy = true;
+                memcpy(top_slots, slots, sizeof(top_slots));
+            } else {
+                memcpy(slots, top_slots, sizeof(top_slots));
+            }
+            continue;
+        }
+        int len = instr_length(drcontext, inst);
+        if (len == 0)
+            continue;
         if (pc == info->raw_mcontext->pc) {
             /* We found the faulting instruction. */
             for (int i = 0; i < DRBBDUP_SLOT_COUNT; i++) {
@@ -2255,23 +2276,27 @@ drbbdup_event_restore_state(void *drcontext, bool restore_memory,
                     instr_destroy(drcontext, in);
                     in = nxt;
                 }
+                /* Also trim subsequent copies (after the next copy's start label and
+                 * before the exit label) so backward-walking callbacks like drreg
+                 * do not traverse unrelated copies, while preserving the next start
+                 * label and exit label as valid branch targets.
+                 */
+                instr_t *next_copy = instr_get_next(inst);
+                while (next_copy != NULL &&
+                       !drbbdup_is_at_label(next_copy, DRBBDUP_LABEL_START)) {
+                    next_copy = instr_get_next(next_copy);
+                }
+                if (next_copy != NULL) {
+                    in = instr_get_next(next_copy);
+                    while (in != NULL && !drbbdup_is_at_label(in, DRBBDUP_LABEL_EXIT)) {
+                        nxt = instr_get_next(in);
+                        instrlist_remove(info->fragment_info.ilist, in);
+                        instr_destroy(drcontext, in);
+                        in = nxt;
+                    }
+                }
             }
             return true;
-        }
-        if (drbbdup_is_at_label(inst, DRBBDUP_LABEL_START)) {
-            /* Remember the top slots and re-use them for each copy.  This label is
-             * before the next dispatch, but that is what we want as this is the target
-             * of the prior no-match dispatch.
-             */
-            LOG(drcontext, DR_LOG_ALL, 4, "%s: start label at %p\n", __FUNCTION__, pc);
-            containing_copy_start_pc = pc;
-            containing_copy_start_instr = inst;
-            if (!found_copy) {
-                found_copy = true;
-                memcpy(top_slots, slots, sizeof(top_slots));
-            } else {
-                memcpy(slots, top_slots, sizeof(slots));
-            }
         }
         bool spill;
         reg_id_t reg;
@@ -2302,7 +2327,7 @@ drbbdup_event_restore_state(void *drcontext, bool restore_memory,
                 prior_instr_was_flag_spill = false;
             }
         }
-        pc += instr_length(drcontext, inst);
+        pc += len;
         if (pc > info->raw_mcontext->pc)
             break; /* Error, with assert outside the loop. */
     }
