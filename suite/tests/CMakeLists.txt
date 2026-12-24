@@ -6331,6 +6331,11 @@ if (UNIX)
     # Sanity check that this option works.
     torunonly(linux.sigmask-noalarm linux.sigmask linux/sigmask.c
       "-no_reroute_alarm_signals" "")
+    if (LINUX)
+      # i#8404: Test that rerouted blocked signals and SYS_rseq never cause spurious -EINTR.
+      tobuild(linux.sigmask_eintr linux/sigmask_eintr.c)
+      link_with_pthread(linux.sigmask_eintr)
+    endif ()
 
     if (UNIX)
       if (X64)
@@ -7453,6 +7458,7 @@ if (UNIX AND X86 AND CPU_AMD AND NOT DR_HOST_X64)
     code_api|client.flush
     code_api|linux.eintr
     code_api|linux.eintr-noinline
+    code_api|linux.sigmask_eintr
     code_api|tool.basic_counts
     code_api|tool.drcacheoff.altbindir
     code_api|tool.drcacheoff.basic_counts
