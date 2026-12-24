@@ -8736,13 +8736,34 @@ handle_suspend_signal(dcontext_t *dcontext, kernel_siginfo_t *siginfo,
     sig_full_cxt_t sc_full;
     ASSERT(ostd != NULL);
 
-    if (!is_signal_for_us(siginfo, SUSPEND_SIGNAL))
-        return true; /* pass to app */
+    /* On Linux, when RLIMIT_SIGPENDING is exhausted, SYS_rt_tgsigqueueinfo() for
+     * a legacy signal (< SIGRTMIN, such as SIGILL) returns 0 without allocating a
+     * sigqueue entry, and the kernel later delivers a synthetic siginfo with
+     * si_code == SI_USER (0), si_errno == 0, and si_pid == 0.  If DR is actively
+     * expecting a suspend/terminate/takeover signal for this thread, recognize it
+     * here instead of rejecting it and routing it to record_pending_signal()
+     * (which deadlocks on all_threads_lock while the suspender holds synch locks).
+     */
+    bool overflow_suspend = IF_LINUX_ELSE(
+        siginfo->si_signo == SUSPEND_SIGNAL && siginfo->si_code == SI_USER &&
+            siginfo->si_errno == 0 && siginfo->si_pid == 0 &&
+            (ostd->suspend_count > 0 || ostd->terminate ||
+             (!doing_detach && is_thread_currently_native(dcontext->thread_record) &&
+              !IS_CLIENT_THREAD(dcontext) IF_APP_EXPORTS(&&!dr_api_exit))),
+        false);
+    if (overflow_suspend) {
+        LOG(THREAD, LOG_ASYNCH, 1,
+            "%s T%d: recognizing overflowed SUSPEND_SIGNAL with stripped siginfo\n",
+            __FUNCTION__, get_sys_thread_id());
+    } else {
+        if (!is_signal_for_us(siginfo, SUSPEND_SIGNAL))
+            return true; /* pass to app */
 
-    if (is_sigqueue_supported() && SUSPEND_SIGNAL == NUDGESIG_SIGNUM) {
-        nudge_arg_t *arg = (nudge_arg_t *)siginfo;
-        if (!TESTANY(NUDGE_IS_SUSPEND, arg->flags)) {
-            return handle_nudge_signal(dcontext, siginfo, ucxt);
+        if (is_sigqueue_supported() && SUSPEND_SIGNAL == NUDGESIG_SIGNUM) {
+            nudge_arg_t *arg = (nudge_arg_t *)siginfo;
+            if (!TESTANY(NUDGE_IS_SUSPEND, arg->flags)) {
+                return handle_nudge_signal(dcontext, siginfo, ucxt);
+            }
         }
     }
 

@@ -3931,10 +3931,39 @@ send_suspend_signal(thread_record_t *tr, pid_t pid, thread_id_t tid)
     kernel_siginfo_t info;
     if (!create_nudge_signal_payload(&info, 0, NUDGE_IS_SUSPEND, 0, 0))
         return false;
-    ptr_int_t res =
-        dynamorio_syscall(SYS_rt_tgsigqueueinfo, 4, pid, tid, SUSPEND_SIGNAL, &info);
+    /* Retry on transient -EAGAIN (RLIMIT_SIGPENDING exhaustion when many signals
+     * are pending across processes for this UID).
+     */
+    const int MAX_EAGAIN_RETRIES = 500;
+    ptr_int_t res;
+    for (int attempt = 0; attempt <= MAX_EAGAIN_RETRIES; attempt++) {
+        res =
+            dynamorio_syscall(SYS_rt_tgsigqueueinfo, 4, pid, tid, SUSPEND_SIGNAL, &info);
+        if (res != -EAGAIN)
+            break;
+        if (attempt < 10)
+            os_thread_yield();
+        else
+            os_thread_sleep(1);
+    }
+    if (res < 0) {
+        LOG(GLOBAL, LOG_THREADS | LOG_SYNCH, 1,
+            "%s: SYS_rt_tgsigqueueinfo for tid=" TIDFMT " failed with %d\n", __FUNCTION__,
+            tid, (int)res);
+    }
     return (res >= 0);
 #endif
+}
+
+bool
+os_thread_is_suspended(thread_record_t *tr)
+{
+    os_thread_data_t *ostd = (os_thread_data_t *)tr->dcontext->os_field;
+    ASSERT(ostd != NULL);
+    d_r_mutex_lock(&ostd->suspend_lock);
+    bool suspended = (ostd->suspend_count > 0);
+    d_r_mutex_unlock(&ostd->suspend_lock);
+    return suspended;
 }
 
 bool

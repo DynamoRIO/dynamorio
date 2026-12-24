@@ -2267,6 +2267,14 @@ detach_on_permanent_stack(bool internal, bool do_cleanup, dr_stats_t *drstats)
     detach_stacked_callbacks = detach_handle_callbacks(num_threads, threads, cleanup_tpc);
 #endif
 
+#if defined(UNIX) && !defined(LINUX_KERNEL)
+    bool *thread_detached = (num_threads > 0)
+        ? (bool *)global_heap_alloc(num_threads * sizeof(bool) HEAPACCT(ACCT_OTHER))
+        : NULL;
+    if (thread_detached != NULL)
+        memset(thread_detached, 0, num_threads * sizeof(bool));
+#endif
+
     LOG(GLOBAL, LOG_ALL, 1, "Detach: starting to translate contexts\n");
     for (i = 0; i < num_threads; i++) {
         if (threads[i]->dcontext == my_dcontext) {
@@ -2278,6 +2286,18 @@ detach_on_permanent_stack(bool internal, bool do_cleanup, dr_stats_t *drstats)
              * in dynamo_shared_exit().
              */
             continue;
+#ifdef UNIX
+        } else if (!os_thread_is_suspended(threads[i])) {
+            /* Under THREAD_SYNCH_SUSPEND_FAILURE_IGNORE (or vfork/execve), a
+             * thread may not have been suspended.  Skip context translation,
+             * detach signaling, resume, and detach wait to avoid hanging forever
+             * in os_wait_thread_detached().
+             */
+            LOG(GLOBAL, LOG_ALL, 1,
+                "Detach: thread " TIDFMT " was not suspended; skipping detach resume\n",
+                threads[i]->id);
+            continue;
+#endif
         } else if (detach_do_not_translate(threads[i])) {
             LOG(GLOBAL, LOG_ALL, 2, "Detach: not translating " TIDFMT "\n",
                 threads[i]->id);
@@ -2291,6 +2311,7 @@ detach_on_permanent_stack(bool internal, bool do_cleanup, dr_stats_t *drstats)
          */
 #if defined(UNIX) && !defined(LINUX_KERNEL)
         os_signal_thread_detach(threads[i]->dcontext);
+        thread_detached[i] = true;
 #endif
         LOG(GLOBAL, LOG_ALL, 1, "Detach: thread " TIDFMT " is being resumed as native\n",
             threads[i]->id);
@@ -2301,8 +2322,12 @@ detach_on_permanent_stack(bool internal, bool do_cleanup, dr_stats_t *drstats)
 #if defined(UNIX) && !defined(LINUX_KERNEL)
     LOG(GLOBAL, LOG_ALL, 1, "Detach: waiting for threads to fully detach\n");
     for (i = 0; i < num_threads; i++) {
-        if (i != my_idx && !IS_CLIENT_THREAD(threads[i]->dcontext))
+        if (thread_detached != NULL && thread_detached[i])
             os_wait_thread_detached(threads[i]->dcontext);
+    }
+    if (thread_detached != NULL) {
+        global_heap_free(thread_detached,
+                         num_threads * sizeof(bool) HEAPACCT(ACCT_OTHER));
     }
 #endif
 
@@ -2427,6 +2452,13 @@ detach_externally_on_new_stack(void)
         "Detach : unpatched ntdll.dll and fixed memory permissions\n");
     /* perform exit tasks that require full thread data structs */
     dynamo_process_exit_with_thread_info();
+#    ifndef LINUX_KERNEL
+    bool *thread_detached = (num_threads > 0)
+        ? (bool *)global_heap_alloc(num_threads * sizeof(bool) HEAPACCT(ACCT_OTHER))
+        : NULL;
+    if (thread_detached != NULL)
+        memset(thread_detached, 0, num_threads * sizeof(bool));
+#    endif
     LOG(GLOBAL, LOG_ALL, 1, "Detach: starting to translate contexts\n");
     for (i = 0; i < num_threads; i++) {
         if (threads[i]->dcontext == my_dcontext) {
@@ -2443,6 +2475,16 @@ detach_externally_on_new_stack(void)
              * in dynamo_shared_exit().
              */
             continue;
+        } else if (!os_thread_is_suspended(threads[i])) {
+            /* Under THREAD_SYNCH_SUSPEND_FAILURE_IGNORE (or vfork/execve), a
+             * thread may not have been suspended.  Skip context translation,
+             * detach signaling, resume, and detach wait to avoid hanging forever
+             * in os_wait_thread_detached().
+             */
+            LOG(GLOBAL, LOG_ALL, 1,
+                "Detach: thread " TIDFMT " was not suspended; skipping detach resume\n",
+                threads[i]->id);
+            continue;
         } else if (detach_do_not_translate(threads[i])) {
             LOG(GLOBAL, LOG_ALL, 2, "Detach: not translating " TIDFMT "\n",
                 threads[i]->id);
@@ -2456,6 +2498,7 @@ detach_externally_on_new_stack(void)
          */
 #    ifndef LINUX_KERNEL
         os_signal_thread_detach(threads[i]->dcontext);
+        thread_detached[i] = true;
 #    endif
         LOG(GLOBAL, LOG_ALL, 1, "Detach: thread " TIDFMT " is being resumed as native\n",
             threads[i]->id);
@@ -2464,8 +2507,12 @@ detach_externally_on_new_stack(void)
 #    ifndef LINUX_KERNEL
     LOG(GLOBAL, LOG_ALL, 1, "Detach: waiting for threads to fully detach\n");
     for (i = 0; i < num_threads; i++) {
-        if (i != my_idx && !IS_CLIENT_THREAD(threads[i]->dcontext))
+        if (thread_detached != NULL && thread_detached[i])
             os_wait_thread_detached(threads[i]->dcontext);
+    }
+    if (thread_detached != NULL) {
+        global_heap_free(thread_detached,
+                         num_threads * sizeof(bool) HEAPACCT(ACCT_OTHER));
     }
 #    endif
     /* Clean up each thread now that everyone has gone native. Needs to be
