@@ -1824,15 +1824,16 @@ os_timeout(int time_in_milliseconds)
                                    "r"((ptr_int_t)(offs))             \
                                  : "memory", "t0");                   \
         } while (0)
-#    define READ_TLS_SLOT(offs, var)                                                 \
-        do {                                                                         \
-            IF_NOT_HAVE_TLS(ASSERT_NOT_REACHED());                                   \
-            ASSERT(sizeof(var) == sizeof(void *));                                   \
-            __asm__ __volatile__("ld %0, %1(tp) \n\t"                                \
-                                 "add %0, %0, %2 \n\t"                               \
-                                 "ld %0, 0(%0) \n\t"                                 \
-                                 : "+r"(var)                                         \
-                                 : "i"(DR_TLS_BASE_OFFSET), "r"((ptr_int_t)(offs))); \
+#    define READ_TLS_SLOT(offs, var)                                               \
+        do {                                                                       \
+            IF_NOT_HAVE_TLS(ASSERT_NOT_REACHED());                                 \
+            ASSERT(sizeof(var) == sizeof(void *));                                 \
+            __asm__ __volatile__("ld %0, %1(tp) \n\t"                              \
+                                 "add %0, %0, %2 \n\t"                             \
+                                 "ld %0, 0(%0) \n\t"                               \
+                                 : "=&r"(var)                                      \
+                                 : "i"(DR_TLS_BASE_OFFSET), "r"((ptr_int_t)(offs)) \
+                                 : "memory");                                      \
         } while (0)
 #endif /* X86/ARM/RISCV64 */
 
