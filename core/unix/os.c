@@ -1831,7 +1831,7 @@ os_timeout(int time_in_milliseconds)
             __asm__ __volatile__("ld %0, %1(tp) \n\t"                              \
                                  "add %0, %0, %2 \n\t"                             \
                                  "ld %0, 0(%0) \n\t"                               \
-                                 : "+&r"(var)                                      \
+                                 : "=&r"(var)                                      \
                                  : "i"(DR_TLS_BASE_OFFSET), "r"((ptr_int_t)(offs)) \
                                  : "memory");                                      \
         } while (0)
