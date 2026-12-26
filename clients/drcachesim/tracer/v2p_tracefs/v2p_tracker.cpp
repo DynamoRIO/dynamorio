@@ -475,10 +475,11 @@ v2p_tracker_t::process_trace_line(const char *line)
             uint64_t order = flags1 & FOLIO_ORDER_MASK;
             if (order == 0 || order > max_pmd_order)
                 return record_parse_error(TRACE_LINE_ERR_INVALID_ORDER);
-            // Allocating at PMD-order almost always ensures the resulting mapping is
-            // stored in the PMD (not in individual contiguous PTEs). Later PRs will
-            // confirm PMD-order and larger allocations via a targeted /proc/<pid>/pagemap
-            // scan.
+            // This branch handles Linux's folio_add_new_anon_rmap(). In this kernel
+            // function in particular, any PMD-order folio is guaranteed to be mapped at
+            // the PMD level instead of using individual PTEs - allocations are tested
+            // via folio_test_pmd_mappable(). PTE-mapped anonymous memory is allocated
+            // via alloc_anon_folio(), which caps orders strictly below PMD_ORDER.
             if (order == max_pmd_order) {
                 is_pmd_huge = true;
                 pages = max_pmd_pages;
