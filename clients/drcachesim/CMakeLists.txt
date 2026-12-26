@@ -948,6 +948,18 @@ if (BUILD_TESTS)
       ${test_seconds})
   endif ()
 
+  if (HAS_V2P_TRACEFS)
+    add_executable(tool.drcacheoff.v2p_check_kernel_support_unit_test
+      tests/v2p_check_kernel_support_unit_test.cpp
+      tracer/v2p_tracefs/v2p_check_kernel_support.cpp)
+    configure_DynamoRIO_standalone(tool.drcacheoff.v2p_check_kernel_support_unit_test)
+    target_link_libraries(tool.drcacheoff.v2p_check_kernel_support_unit_test test_helpers)
+    add_test(NAME tool.drcacheoff.v2p_check_kernel_support_unit_test
+             COMMAND tool.drcacheoff.v2p_check_kernel_support_unit_test)
+    set_tests_properties(tool.drcacheoff.v2p_check_kernel_support_unit_test PROPERTIES
+      TIMEOUT ${test_seconds})
+  endif ()
+
   add_executable(tool.scheduler.unit_tests tests/scheduler_unit_tests.cpp)
   target_link_libraries(tool.scheduler.unit_tests drmemtrace_analyzer test_helpers)
   if (WIN32)
