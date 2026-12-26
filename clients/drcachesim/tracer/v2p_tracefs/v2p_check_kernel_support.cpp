@@ -88,6 +88,26 @@ struct btf_header_t {
 };
 static_assert(sizeof(btf_header_t) == 24, "btf_header_t must match 24-byte BTF prefix");
 
+// 8-byte header extension added in Linux 7.1 (linux/btf.h). Any kernel built with
+// pahole >= 1.32 emits this layout table alongside kinds above 19. When hdr_len >= 32,
+// these fields follow btf_header_t, placing the layout table at byte offset
+// (hdr_len + layout_off) for 'layout_len' bytes as an array of btf_layout_t[kind].
+struct btf_header_layout_ext_t {
+    uint32_t layout_off;
+    uint32_t layout_len;
+};
+static_assert(sizeof(btf_header_layout_ext_t) == 8,
+              "btf_header_layout_ext_t must match 8-byte BTF layout extension");
+
+// Per-kind trailing payload descriptor from Linux 7.1 (linux/btf.h). A type record's
+// trailing payload length is info_sz + (vlen * elem_sz).
+struct btf_layout_t {
+    uint8_t info_sz; // Fixed trailing metadata bytes after btf_type_t.
+    uint8_t elem_sz; // Per-element trailing bytes repeated vlen times.
+    uint16_t flags;
+};
+static_assert(sizeof(btf_layout_t) == 4, "btf_layout_t must match 4-byte BTF layout");
+
 // Type kind numbers and 12-byte common type header (btf.rst Section 2.2, linux/btf.h).
 enum btf_kind_t : uint32_t {
     BTF_KIND_UNKN = 0,
@@ -131,8 +151,7 @@ static_assert(sizeof(btf_type_t) == 12, "btf_type_t must match 12-byte BTF recor
 #define BTF_INFO_VLEN(info) ((info) & 0xffffffU)
 #define BTF_INFO_KFLAG(info) (((info) >> 31) != 0)
 
-// Trailing 32-bit descriptor following BTF_KIND_INT (btf.rst Section 2.2.1).
-constexpr size_t BTF_INT_PAYLOAD_BYTES = 4;
+// Bitfield extractors for the 32-bit descriptor trailing BTF_KIND_INT (btf.rst 2.2.1).
 #define BTF_INT_OFFSET(data) (((data) >> 16) & 0xffU)
 #define BTF_INT_BITS(data) ((data) & 0xffU)
 
@@ -163,16 +182,34 @@ struct btf_enum64_t {
 };
 static_assert(sizeof(btf_enum64_t) == 12, "btf_enum64_t must match 12-byte BTF enum64");
 
-// Trailing payload sizes for BTF kinds we skip over without decoding (btf.rst
-// Section 2.2).
-constexpr size_t BTF_ARRAY_PAYLOAD_BYTES = 12;
-constexpr size_t BTF_PARAM_ENTRY_BYTES = 8;
-constexpr size_t BTF_VAR_PAYLOAD_BYTES = 4;
-constexpr size_t BTF_DATASEC_ENTRY_BYTES = 12;
-constexpr size_t BTF_DECL_TAG_PAYLOAD_BYTES = 4;
+// Built-in (info_sz, elem_sz) payload layouts for BTF v1 kinds 0..19 (btf.rst Section
+// 2.2, linux/btf.h), used on kernels whose BTF header omits the layout table
+// (Linux 7.1+).
+constexpr btf_layout_t BTF_KNOWN_LAYOUTS[BTF_KIND_MAX + 1] = {
+    { 0, 0, 0 },                    // 0:  UNKN (rejected by type_payload_size)
+    { 4, 0, 0 },                    // 1:  INT
+    { 0, 0, 0 },                    // 2:  PTR
+    { 12, 0, 0 },                   // 3:  ARRAY
+    { 0, sizeof(btf_member_t), 0 }, // 4:  STRUCT
+    { 0, sizeof(btf_member_t), 0 }, // 5:  UNION
+    { 0, sizeof(btf_enum_t), 0 },   // 6:  ENUM
+    { 0, 0, 0 },                    // 7:  FWD
+    { 0, 0, 0 },                    // 8:  TYPEDEF
+    { 0, 0, 0 },                    // 9:  VOLATILE
+    { 0, 0, 0 },                    // 10: CONST
+    { 0, 0, 0 },                    // 11: RESTRICT
+    { 0, 0, 0 },                    // 12: FUNC
+    { 0, 8, 0 },                    // 13: FUNC_PROTO
+    { 4, 0, 0 },                    // 14: VAR
+    { 0, 12, 0 },                   // 15: DATASEC
+    { 0, 0, 0 },                    // 16: FLOAT
+    { 4, 0, 0 },                    // 17: DECL_TAG
+    { 0, 0, 0 },                    // 18: TYPE_TAG
+    { 0, sizeof(btf_enum64_t), 0 }, // 19: ENUM64
+};
 
 /***************************************************************************
- * File Reading and BTF Payload Sizing
+ * File Reading and Parser Constants
  */
 
 // Upper bound on BTF file size read into memory (typical vmlinux BTF is 5-8 MB).
@@ -198,7 +235,7 @@ read_file_bytes(const std::string &path, std::string &out)
     file_t fd = dr_open_file(path.c_str(), DR_FILE_READ);
     if (fd == INVALID_FILE)
         return false;
-    char buf[16384];
+    char buf[1024];
     bool ok = true;
     for (;;) {
         ssize_t n = dr_read_file(fd, buf, sizeof(buf));
@@ -225,37 +262,6 @@ read_file_bytes(const std::string &path, std::string &out)
     return !out.empty();
 }
 
-// Returns the byte length of the trailing payload that immediately follows a btf_type_t
-// record of the given kind and vlen (btf.rst Section 2.2). Returns false for
-// unrecognized kinds or lengths that would overflow size_t.
-bool
-type_payload_size(uint32_t kind, uint32_t vlen, size_t &size_out)
-{
-    size_t elem_size = 0;
-    switch (kind) {
-    case BTF_KIND_INT: size_out = BTF_INT_PAYLOAD_BYTES; return true;
-    case BTF_KIND_ARRAY: size_out = BTF_ARRAY_PAYLOAD_BYTES; return true;
-    case BTF_KIND_STRUCT:
-    case BTF_KIND_UNION: elem_size = sizeof(btf_member_t); break;
-    case BTF_KIND_ENUM: elem_size = sizeof(btf_enum_t); break;
-    case BTF_KIND_FUNC_PROTO: elem_size = BTF_PARAM_ENTRY_BYTES; break;
-    case BTF_KIND_VAR: size_out = BTF_VAR_PAYLOAD_BYTES; return true;
-    case BTF_KIND_DATASEC: elem_size = BTF_DATASEC_ENTRY_BYTES; break;
-    case BTF_KIND_DECL_TAG: size_out = BTF_DECL_TAG_PAYLOAD_BYTES; return true;
-    case BTF_KIND_ENUM64: elem_size = sizeof(btf_enum64_t); break;
-    default:
-        // All other known kinds carry no trailing payload beyond btf_type_t.
-        if (kind == BTF_KIND_UNKN || kind > BTF_KIND_MAX)
-            return false;
-        size_out = 0;
-        return true;
-    }
-    if (static_cast<size_t>(vlen) > SIZE_MAX / elem_size)
-        return false;
-    size_out = static_cast<size_t>(vlen) * elem_size;
-    return true;
-}
-
 /***************************************************************************
  * BTF Parser and Base Kernel Layout Validator
  */
@@ -274,19 +280,18 @@ public:
     {
     }
 
-    // Parses the BTF binary data and checks the required page and folio layout. Returns
-    // false only if the BTF data itself cannot be parsed or indexed.
-    bool
+    // Parses the BTF binary data and checks the required page and folio layout. Any
+    // parse, index, or layout failure is appended to errors_.
+    void
     validate(const std::string &raw)
     {
         size_t type_start = 0;
         size_t type_end = 0;
         if (!parse_header(raw, type_start, type_end))
-            return false;
+            return;
         if (!index_types(type_start, type_end))
-            return false;
+            return;
         validate_page_and_folio_layout();
-        return true;
     }
 
 private:
@@ -331,10 +336,68 @@ private:
         raw_ = &raw;
         str_start_ = static_cast<size_t>(str_start);
         str_end_ = static_cast<size_t>(str_end);
+        layout_start_ = 0;
+        layout_count_ = 0;
+        // Read the Linux 7.1+ layout-table extension if hdr_len covers all 32 bytes.
+        if (hdr.hdr_len >= sizeof(btf_header_t) + sizeof(btf_header_layout_ext_t)) {
+            btf_header_layout_ext_t ext = {};
+            memcpy(&ext, raw.data() + sizeof(btf_header_t), sizeof(ext));
+            if (ext.layout_len > 0) {
+                // Like type_off and str_off, layout_off is relative to the end of
+                // hdr_len. Widen to uint64_t before adding to avoid 32-bit overflow.
+                const uint64_t layout_start =
+                    static_cast<uint64_t>(hdr.hdr_len) + ext.layout_off;
+                const uint64_t layout_end = layout_start + ext.layout_len;
+                // Verify 4-byte section alignment, whole btf_layout_t entries, and file
+                // bounds before recording the table range.
+                if ((ext.layout_off % 4) != 0 ||
+                    (ext.layout_len % sizeof(btf_layout_t)) != 0 ||
+                    layout_end > raw.size()) {
+                    add_error("BTF layout section has invalid alignment or exceeds file");
+                    return false;
+                }
+                layout_start_ = static_cast<size_t>(layout_start);
+                layout_count_ = ext.layout_len / sizeof(btf_layout_t);
+            }
+        }
         // Per btf.rst Section 2.2, type ID 0 represents void, so reserve slot 0.
         types_.assign(1, {});
         type_start_out = static_cast<size_t>(type_start);
         type_end_out = static_cast<size_t>(type_end);
+        return true;
+    }
+
+    // Returns the byte length of the trailing payload that immediately follows a
+    // btf_type_t record of the given kind and vlen (btf.rst Section 2.2, linux/btf.h).
+    // Uses BTF_KNOWN_LAYOUTS for kinds 1..19 and consults the Linux 7.1+ layout section
+    // for newer kinds larger than BTF_KIND_MAX.
+    bool
+    type_payload_size(uint32_t kind, uint32_t vlen, size_t &size_out) const
+    {
+        if (kind == BTF_KIND_UNKN)
+            return false;
+        btf_layout_t layout = {};
+        if (kind <= BTF_KIND_MAX) {
+            // Known kinds 1..19 always use our built-in layout table.
+            layout = BTF_KNOWN_LAYOUTS[kind];
+        } else if (raw_ != nullptr && kind < layout_count_) {
+            // Newer kinds look up entry [kind] in the file's Linux 7.1+ layout table.
+            // Both sizes must be 4-byte aligned per libbpf's btf_type_size_unknown().
+            memcpy(&layout,
+                   raw_->data() + layout_start_ +
+                       sizeof(layout) * static_cast<size_t>(kind),
+                   sizeof(layout));
+            if ((layout.info_sz % 4) != 0 || (layout.elem_sz % 4) != 0)
+                return false;
+        } else {
+            return false;
+        }
+        // Guard against size_t overflow before computing info_sz + (vlen * elem_sz).
+        const size_t info_sz = layout.info_sz;
+        const size_t elem_sz = layout.elem_sz;
+        if (elem_sz != 0 && static_cast<size_t>(vlen) > (SIZE_MAX - info_sz) / elem_sz)
+            return false;
+        size_out = info_sz + static_cast<size_t>(vlen) * elem_sz;
         return true;
     }
 
@@ -649,10 +712,8 @@ private:
     void
     add_error(const std::string &detail)
     {
-        const std::string label =
-            btf_path_.empty() ? "/sys/kernel/btf/vmlinux" : btf_path_;
         errors_.push_back(
-            "(CRITICAL) " + label + " (" + detail +
+            "(CRITICAL) " + btf_path_ + " (" + detail +
             ") - cannot decode kernel page/folio metadata for live V2P tracking");
     }
 
@@ -661,6 +722,9 @@ private:
     // Start offset and exclusive end offset of the BTF string section inside raw_.
     size_t str_start_ = 0;
     size_t str_end_ = 0;
+    // Start offset and entry count of the Linux 7.1+ BTF layout table (0 if absent).
+    size_t layout_start_ = 0;
+    size_t layout_count_ = 0;
     // Path label used only to format error messages (the file is read before constructing
     // this checker).
     std::string btf_path_;
@@ -690,17 +754,18 @@ v2p_check_kernel_support(const std::string &btf_path, v2p_kernel_plan_t &plan_ou
     plan_out = {};
     error_out.clear();
 
+    const std::string effective_path =
+        btf_path.empty() ? "/sys/kernel/btf/vmlinux" : btf_path;
     std::string btf_raw;
-    if (btf_path.empty() || !read_file_bytes(btf_path, btf_raw)) {
-        const std::string label = btf_path.empty() ? "/sys/kernel/btf/vmlinux" : btf_path;
-        error_out = "(CRITICAL) " + label +
+    if (!read_file_bytes(effective_path, btf_raw)) {
+        error_out = "(CRITICAL) " + effective_path +
             " (unable to read kernel BTF, CONFIG_DEBUG_INFO_BTF required) - cannot "
             "decode kernel page/folio metadata for live V2P tracking";
         return false;
     }
 
     std::vector<std::string> errors;
-    btf_checker_t checker(btf_path, plan_out, errors);
+    btf_checker_t checker(effective_path, plan_out, errors);
     checker.validate(btf_raw);
     if (errors.empty())
         return true;

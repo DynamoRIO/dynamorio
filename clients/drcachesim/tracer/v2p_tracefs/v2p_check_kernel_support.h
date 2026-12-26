@@ -60,9 +60,9 @@ struct v2p_kernel_plan_t {
     uint32_t folio_order_byte_off = 0;
 };
 
-// Validates kernel BTF at btf_path (typically /sys/kernel/btf/vmlinux) and resolves
-// the base struct page and struct folio layout required by v2p_tracefs. Returns true
-// when validation succeeds. On failure, any error message is stored in error_out.
+// Validates kernel BTF at btf_path (defaults to /sys/kernel/btf/vmlinux if empty) and
+// resolves the base struct page and struct folio layout required by v2p_tracefs. Returns
+// true when validation succeeds. On failure, any error message is stored in error_out.
 bool
 v2p_check_kernel_support(const std::string &btf_path, v2p_kernel_plan_t &plan_out,
                          std::string &error_out);
