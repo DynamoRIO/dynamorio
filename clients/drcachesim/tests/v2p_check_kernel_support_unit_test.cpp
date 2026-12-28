@@ -234,6 +234,8 @@ run_check_on_bytes(const std::string &bytes, v2p_kernel_plan_t &plan, std::strin
         std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
         assert(ofs.is_open());
         ofs.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        ofs.close();
+        assert(ofs.good());
     }
     const bool ok = v2p_check_kernel_support(path, plan, err);
     std::remove(path.c_str());
@@ -517,20 +519,35 @@ test_invalid_layouts_and_cycles()
                     "corrupt_member_name_off");
     }
 
-    // Verify that self-referential typedef and anonymous struct loops stop at the
-    // recursion depth limit and return an error rather than recursing indefinitely.
+    // Verify that a self-referential typedef loop stops at the traversal depth limit and
+    // returns an error rather than looping indefinitely.
     {
         btf_builder_t b;
+        const uint32_t u64 = b.add_int("u64", 8);
         const uint32_t cyc_td = b.peek_next_id();
         b.add_type("cyc", KIND_TYPEDEF, 0, cyc_td);
         const uint32_t page =
             b.add_composite(KIND_STRUCT, "page", 64, { { "flags", cyc_td, 0 } });
+        b.add_composite(KIND_STRUCT, "folio", 128,
+                        { { "page", page, 0 }, { "_flags_1", u64, 64 * 8 } });
+        b.add_enum("pageflags", { { "PG_head", 6 } });
+        expect_fail(b.serialize(), "struct page::flags", "cyclic_typedef");
+    }
+
+    // Verify that a self-referential anonymous struct loop stops at the recursion depth
+    // limit and returns an error rather than recursing indefinitely.
+    {
+        btf_builder_t b;
+        const uint32_t u64 = b.add_int("u64", 8);
+        const uint32_t page =
+            b.add_composite(KIND_STRUCT, "page", 64, { { "flags", u64, 0 } });
         const uint32_t cyc_st = b.peek_next_id();
         b.add_composite(KIND_STRUCT, "", 8, { { "", cyc_st, 0 } });
         b.add_composite(KIND_STRUCT, "folio", 128,
                         { { "page", page, 0 }, { "", cyc_st, 64 * 8 } });
         b.add_enum("pageflags", { { "PG_head", 6 } });
-        expect_fail(b.serialize(), "struct page::flags", "cyclic_types");
+        expect_fail(b.serialize(), "unable to resolve struct folio order",
+                    "cyclic_anon_struct");
     }
 }
 

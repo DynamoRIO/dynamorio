@@ -477,7 +477,7 @@ v2p_tracker_t::process_trace_line(const char *line)
                 return record_parse_error(TRACE_LINE_ERR_INVALID_ORDER);
             // This branch handles Linux's folio_add_new_anon_rmap(). In this kernel
             // function in particular, any PMD-order folio is guaranteed to be mapped at
-            // the PMD level instead of using individual PTEs - allocations are tested
+            // the PMD level instead of using individual PTEs -- allocations are tested
             // via folio_test_pmd_mappable(). PTE-mapped anonymous memory is allocated
             // via alloc_anon_folio(), which caps orders strictly below PMD_ORDER.
             if (order == max_pmd_order) {

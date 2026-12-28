@@ -38,7 +38,7 @@ After seeding the shadow page table from `/proc/<pid>/pagemap` at startup (and a
 6. **Hugepage Split:** Splitting a PMD-sized transparent hugepage—converting an anonymous PMD hugepage in place into individual base-page mappings, or clearing a file/shared-memory PMD hugepage mapping so individual base pages fault back in on demand.
 7. **Explicit Hugepage Pools (`hugetlbfs`):** Allocating, sharing, Copy-on-Write unsharing, and unmapping `hugetlbfs` pages (`MAP_HUGETLB`, `SHM_HUGETLB`, and `hugetlbfs` files, such as 2 MB and 1 GB on 4 KB kernels).
 
-Permission-only page-table updates (`mprotect`, accessed/dirty bit updates, and NUMA hint faults) do not change the underlying physical address and emit no `v2p.bin` records.
+Permission-only page-table updates (`mprotect`, accessed/dirty bit updates, and NUMA hint faults) do not change the underlying physical address and emit no `v2p.bin` records. Cases where permission updates split a hugepage can be tracked by directly hooking `__split_huge_pmd` or `split_huge_pmd_locked` instead.
 
 ## Mapping Changes that are Currently Out-of-Scope
 
