@@ -105,7 +105,6 @@ sigcontext_to_mcontext_simd(priv_mcontext_t *mc, sig_full_cxt_t *sc_full)
         (struct __riscv_d_ext_state *)sc_full->fp_simd_state;
     if (fpc == NULL)
         return;
-    mc->fcsr = fpc->fcsr;
     memcpy(&mc->f0, &fpc->f, sizeof(fpc->f));
 }
 
@@ -116,7 +115,6 @@ mcontext_to_sigcontext_simd(sig_full_cxt_t *sc_full, priv_mcontext_t *mc)
         (struct __riscv_d_ext_state *)sc_full->fp_simd_state;
     if (fpc == NULL)
         return;
-    fpc->fcsr = mc->fcsr;
     memcpy(&fpc->f, &mc->f0, sizeof(fpc->f));
 }
 
