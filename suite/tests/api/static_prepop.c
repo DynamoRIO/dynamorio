@@ -48,8 +48,10 @@ void
 asm_label3(void);
 void
 asm_return(void);
+#    ifndef AARCH64
 void
 asm_invalid(void);
+#    endif
 static void *dr_heap_ptr;
 static char *no_access_page;
 static bool bb_seen_func;
@@ -77,8 +79,12 @@ event_bb(void *drcontext, void *tag, instrlist_t *bb, bool for_trace, bool trans
         dr_fprintf(STDERR, "bb asm_label3\n");
     else if (tag == asm_return)
         dr_fprintf(STDERR, "bb asm_return\n");
-    else if (tag == asm_invalid || tag == no_access_page || tag == dr_heap_ptr ||
-             tag == NULL || tag == (app_pc)0x1000)
+    else if (
+#    ifndef AARCH64
+        tag == asm_invalid ||
+#    endif
+        tag == no_access_page || tag == dr_heap_ptr || tag == NULL ||
+        tag == (app_pc)0x1000)
         dr_fprintf(STDERR, "ERROR: unexpected bb for bad tag %p\n", tag);
 
     /* Test instrumentation. */
@@ -167,7 +173,10 @@ main(int argc, const char *argv[])
             (app_pc)0x1000,
             (app_pc)no_access_page,
             (app_pc)dr_heap_ptr,
+#    ifndef AARCH64
+            /* AArch64 decodes unrecognized encodings as OP_xx rather than OP_INVALID. */
             (app_pc)asm_invalid,
+#    endif
             (app_pc)asm_func,
             (app_pc)asm_label1,
             (app_pc)asm_label2,
@@ -275,6 +284,7 @@ ADDRTAKEN_LABEL(asm_label3:)
         RETURN
         END_FUNC(FUNCNAME)
 
+#ifndef AARCH64
 #undef FUNCNAME
 #define FUNCNAME asm_invalid
         DECLARE_FUNC(FUNCNAME)
@@ -286,10 +296,11 @@ GLOBAL_LABEL(FUNCNAME:)
         /* Unallocated A32 opcode (0xff000000). */
         RAW(00) RAW(00) RAW(00) RAW(ff)
 #   else
-        /* Unallocated AArch64 / RISC-V opcode (0xffffffff). */
+        /* Unallocated RISC-V opcode (0xffffffff). */
         RAW(ff) RAW(ff) RAW(ff) RAW(ff)
 #   endif
         END_FUNC(FUNCNAME)
+#endif
 
 
 END_FILE

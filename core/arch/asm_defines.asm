@@ -1,5 +1,5 @@
 /* **********************************************************
- * Copyright (c) 2011-2025 Google, Inc.  All rights reserved.
+ * Copyright (c) 2011-2026 Google, Inc.  All rights reserved.
  * Copyright (c) 2008-2009 VMware, Inc.  All rights reserved.
  * ********************************************************** */
 
@@ -213,8 +213,10 @@ ldr  reg, [reg, @P@:got_lo12:sym]
 # endif
 # define SEGMEM(seg,mem) seg:[mem]
 # define DECL_EXTERN(symbol) /* nothing */
-/* include newline so we can put multiple on one line */
-# define RAW(n) .byte HEX(n) @N@
+/* Include newline so we can put multiple on one line.
+ * Avoid HEX() which includes '#' on ARM/AArch64.
+ */
+# define RAW(n) .byte 0x##n @N@
 # define BYTES_ARR(symbol, n) symbol: .skip n, 0
 # define DECLARE_FUNC_SEH(symbol) DECLARE_FUNC(symbol)
 # define PUSH_SEH(reg) push reg
