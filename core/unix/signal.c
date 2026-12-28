@@ -9010,15 +9010,30 @@ void
 unit_test_riscv64_signal_fcsr(void)
 {
     sigcontext_t sc = { 0 };
-    sig_full_cxt_t full = { &sc, NULL };
+    sig_full_cxt_t full = { &sc, &sc.sc_fpregs };
     priv_mcontext_t mc = { 0 };
 
+    /* The single-precision fcsr offset overlaps the low half of d.f[16]. */
+    sc.sc_fpregs.d.f[16] = 0x12345678;
     sc.sc_fpregs.d.fcsr = 0x21;
     sigcontext_to_mcontext(&mc, &full, DR_MC_CONTROL);
     EXPECT(mc.fcsr, 0x21);
 
     mc.fcsr = 0x42;
     mcontext_to_sigcontext(&full, &mc, DR_MC_CONTROL);
+    EXPECT(sc.sc_fpregs.d.fcsr, 0x42);
+    EXPECT(sc.sc_fpregs.d.f[16], 0x12345678);
+
+    /* Multimedia-only conversion must copy the FP registers but leave fcsr alone. */
+    sc.sc_fpregs.d.f[0] = 0x11;
+    mc.fcsr = 0x21;
+    sigcontext_to_mcontext(&mc, &full, DR_MC_MULTIMEDIA);
+    EXPECT(mc.f0, 0x11);
+    EXPECT(mc.fcsr, 0x21);
+
+    mc.f0 = 0x22;
+    mcontext_to_sigcontext(&full, &mc, DR_MC_MULTIMEDIA);
+    EXPECT(sc.sc_fpregs.d.f[0], 0x22);
     EXPECT(sc.sc_fpregs.d.fcsr, 0x42);
 }
 #endif
