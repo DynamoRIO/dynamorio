@@ -2614,9 +2614,10 @@ DR_API
  * pre-create code cache fragments for each basic block address in the
  * \p tags array.  This speeds up the subsequent attach when
  * dr_app_start() is called.
- * If any code in the passed-in tags array is not readable, it is up to the
- * caller to handle any fault, as DR's own signal handlers are not enabled
- * at this point.
+ * Any tag that points to unmapped, unreadable, DR-internal, or guard memory,
+ * or that begins with an invalid instruction, is skipped.  If memory becomes
+ * unreadable concurrently while decoding, it is up to the caller to handle
+ * any fault, as DR's own signal handlers are not enabled at this point.
  * Returns whether successful.
  */
 bool

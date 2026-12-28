@@ -1071,6 +1071,11 @@ struct _dcontext_t {
     bool currently_stopped;
     /* This is a flag requesting that this thread go native. */
     bool go_native;
+    /* Set during dr_prepopulate_cache() when we don't have full signal handling
+     * set up so that unreadable or invalid tags are skipped rather than forging
+     * exceptions into d_r_dispatch() and causing an infinite loop.
+     */
+    bool prepopulating;
 #ifdef LINUX
     /* State for handling restartable sequences ("rseq"). */
     rseq_entry_state_t rseq_entry_state;

@@ -7684,6 +7684,12 @@ check_thread_vm_area(dcontext_t *dcontext, app_pc pc, app_pc tag, void **vmlist,
          */
 #ifdef WINDOWS
         if (TESTANY(DR_MEMPROT_GUARD, prot)) {
+            if (dcontext->prepopulating) {
+                LOG(THREAD, LOG_VMAREAS, 3,
+                    "skipping guard memory " PFX " during prepopulate\n", pc);
+                result = false;
+                goto check_thread_return;
+            }
             /* remove protection so as to go on */
             if (unmark_page_as_guard(pc, prot)) {
                 /* We test that there was still the guard protection to remove.
@@ -7816,6 +7822,12 @@ check_thread_vm_area(dcontext_t *dcontext, app_pc pc, app_pc tag, void **vmlist,
              */
 #ifdef WINDOWS
             if (in_private_library(pc)) {
+                if (dcontext->prepopulating) {
+                    LOG(THREAD, LOG_VMAREAS, 3,
+                        "skipping private library " PFX " during prepopulate\n", pc);
+                    result = false;
+                    goto check_thread_return;
+                }
                 /* Privately-loaded libs are put on the DR list, and if the app
                  * ends up executing from them they can come here.  We assert
                  * in debug build but let it go in release.  But, we first
@@ -7846,10 +7858,13 @@ check_thread_vm_area(dcontext_t *dcontext, app_pc pc, app_pc tag, void **vmlist,
 #endif
             if ((is_in_dr IF_WINDOWS(&&!in_private_library(pc))) || !is_allocated_mem ||
                 prot == 0 /*no access flags*/ || is_being_unloaded) {
-                if (xfer) {
-                    /* don't follow cti, wait for app to get there and then
+                if (xfer || dcontext->prepopulating) {
+                    /* For xfer: don't follow cti, wait for app to get there and then
                      * handle this (might be pathological case where cti is
-                     * never really followed)
+                     * never really followed).
+                     * For prepopulating (i#8402): skip unreadable/unmapped/DR tags
+                     * rather than forging an exception into d_r_dispatch() before
+                     * dr_app_start().
                      */
 
                     /* Note for case 9330 that for direct xfer we want
@@ -7864,8 +7879,8 @@ check_thread_vm_area(dcontext_t *dcontext, app_pc pc, app_pc tag, void **vmlist,
                      */
 
                     LOG(THREAD, LOG_VMAREAS, 3,
-                        "cti targets %s " PFX ", stopping bb here\n",
-                        is_in_dr ? "dr" : "unreadable", pc);
+                        "%s targets %s " PFX ", stopping bb here\n",
+                        xfer ? "cti" : "prepopulate", is_in_dr ? "dr" : "unreadable", pc);
                     result = false;
                     goto check_thread_return;
                 } else {

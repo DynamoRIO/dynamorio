@@ -7758,6 +7758,7 @@ dr_prepopulate_cache(app_pc *tags, size_t tags_count)
 #ifdef UNIX
     os_swap_context(dcontext, false /*to dr*/, DR_STATE_GO_NATIVE);
 #endif
+    dcontext->prepopulating = true;
     for (i = 0; i < tags_count; i++) {
         /* There could be duplicates if sthg was deleted and re-added during profiling */
         fragment_t coarse_f;
@@ -7776,12 +7777,22 @@ dr_prepopulate_cache(app_pc *tags, size_t tags_count)
              */
             f = build_basic_block_fragment(dcontext, tags[i], 0, true /*link*/,
                                            true /*visible*/, false /*!for_trace*/, NULL);
+            if (f == NULL) {
+                /* Unreadable, unmapped, DR-internal, or invalid-instruction tag
+                 * skipped rather than forging an exception before attach.
+                 */
+                LOG(THREAD, LOG_INTERP, 2,
+                    "dr_prepopulate_cache: skipped invalid/unreadable tag " PFX "\n",
+                    tags[i]);
+                continue;
+            }
         }
         ASSERT(f != NULL);
         /* We're ok making a thread-private fragment: might be a waste if this
          * thread never runs it, but simpler than trying to skip them or sthg.
          */
     }
+    dcontext->prepopulating = false;
 #ifdef UNIX
     os_swap_context(dcontext, true /*to app*/, DR_STATE_GO_NATIVE);
 #endif

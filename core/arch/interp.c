@@ -244,7 +244,8 @@ init_build_bb(build_bb_t *bb, app_pc start_pc, bool app_interp, bool for_cache,
      * whose fall-through hits our hook.  We avoid interpreting our own hook
      * by shifting it to the displaced pc.
      */
-    if (DYNAMO_OPTION(hook_vsyscall) && start_pc == vsyscall_sysenter_return_pc) {
+    if (DYNAMO_OPTION(hook_vsyscall) && start_pc != NULL &&
+        start_pc == vsyscall_sysenter_return_pc) {
         if (vsyscall_sysenter_displaced_pc != NULL)
             start_pc = vsyscall_sysenter_displaced_pc;
         else {
@@ -706,20 +707,23 @@ eflags_analysis(instr_t *instr, int status, uint *eflags_6)
   starting there.
  */
 
-static inline void
+static inline bool
 check_new_page_start(dcontext_t *dcontext, build_bb_t *bb)
 {
-    DEBUG_DECLARE(bool ok;)
+    bool ok;
     if (!bb->check_vm_area)
-        return;
-    DEBUG_DECLARE(ok =)
-    check_thread_vm_area(dcontext, bb->start_pc, bb->start_pc,
-                         (bb->record_vmlist ? &bb->vmlist : NULL), &bb->flags,
-                         &bb->checked_end, false /*!xfer*/);
-    ASSERT(ok); /* cannot return false on non-xfer */
+        return true;
+    ok = check_thread_vm_area(dcontext, bb->start_pc, bb->start_pc,
+                              (bb->record_vmlist ? &bb->vmlist : NULL), &bb->flags,
+                              &bb->checked_end, false /*!xfer*/);
+    /* Cannot return false on non-xfer unless skipping bad tag during prepopulate. */
+    ASSERT(ok || dcontext->prepopulating);
+    if (!ok)
+        return false;
     bb->last_page = bb->start_pc;
     if (bb->overlap_info != NULL)
         reset_overlap_info(dcontext, bb);
+    return true;
 }
 
 /* Walk forward in straight line from prev_pc to new_pc.
@@ -876,6 +880,13 @@ bb_process_invalid_instr(dcontext_t *dcontext, build_bb_t *bb)
          * avoid this app exception for new opcodes.
          */
         ASSERT(dcontext->bb_build_info == bb);
+        if (dcontext->prepopulating) {
+            LOG(THREAD, LOG_INTERP, 2,
+                "interp: skipping invalid instr at " PFX " during prepopulate\n",
+                bb->instr_start);
+            bb_build_abort(dcontext, true /*clean vm area*/, false /*don't unlock*/);
+            return;
+        }
         bb_build_abort(dcontext, true /*clean vm area*/, true /*unlock*/);
         /* XXX: we use illegal instruction here, even though we
          * know windows uses different exception codes for different
@@ -3312,8 +3323,12 @@ build_bb_ilist(dcontext_t *dcontext, build_bb_t *bb)
     });
 
     /* start converting instructions into IR */
-    if (!bb->checked_start_vmarea)
-        check_new_page_start(dcontext, bb);
+    if (!bb->checked_start_vmarea && !check_new_page_start(dcontext, bb)) {
+        ASSERT(dcontext->prepopulating);
+        if (bb->for_cache)
+            bb_build_abort(dcontext, true /*clean vm area*/, false /*don't unlock*/);
+        return;
+    }
 
 #if defined(WINDOWS) && !defined(STANDALONE_DECODER)
     /* i#1632: if `bb->start_pc` points into the middle of a DR intercept hook, change
@@ -3434,8 +3449,16 @@ build_bb_ilist(dcontext_t *dcontext, build_bb_t *bb)
                  * anyway to handle racy unmaps by the app.
                  */
                 uint old_flags = bb->flags;
-                DEBUG_DECLARE(bool is_first_instr = (bb->instr_start == bb->start_pc));
+                bool is_first_instr = (bb->instr_start == bb->start_pc);
                 if (!check_new_page_contig(dcontext, bb, bb->cur_pc - 1)) {
+                    if (is_first_instr && dcontext->prepopulating) {
+                        KSTOP(bb_decoding);
+                        if (bb->for_cache) {
+                            bb_build_abort(dcontext, true /*clean vm area*/,
+                                           false /*don't unlock*/);
+                        }
+                        return;
+                    }
                     /* i#989: Stop bb building before falling through to an
                      * incompatible vmarea.
                      */
@@ -3978,6 +4001,11 @@ build_bb_ilist(dcontext_t *dcontext, build_bb_t *bb)
 
     } /* end of while (true) */
     KSTOP(bb_decoding);
+
+    if (bb->for_cache && dcontext->bb_build_info == NULL) {
+        /* Aborted bb build (e.g., invalid first instr during prepopulate). */
+        return;
+    }
 
 #ifdef DEBUG_MEMORY
     /* make sure anyone who destroyed also set to NULL */
@@ -4725,8 +4753,11 @@ build_native_exec_bb(dcontext_t *dcontext, build_bb_t *bb)
     BBPRINT(bb, IF_DGCDIAG_ELSE(1, 2), "build_native_exec_bb @" PFX "\n", bb->start_pc);
     DOLOG(2, LOG_INTERP,
           { dump_mcontext(get_mcontext(dcontext), THREAD, DUMP_NOT_XML); });
-    if (!bb->checked_start_vmarea)
-        check_new_page_start(dcontext, bb);
+    if (!bb->checked_start_vmarea && !check_new_page_start(dcontext, bb)) {
+        ASSERT(dcontext->prepopulating);
+        bb_build_abort(dcontext, true /*clean vm area*/, false /*don't unlock*/);
+        return;
+    }
     /* create instrlist after check_new_page_start to avoid memory leak
      * on unreadable memory
      * WARNING: do not add any app instructions to this ilist!
@@ -5031,7 +5062,7 @@ at_native_exec_gateway(dcontext_t *dcontext, app_pc start,
 /* Use when calling build_bb_ilist with for_cache = true.
  * Must hold bb_building_lock.
  */
-static inline void
+static inline bool
 init_interp_build_bb(dcontext_t *dcontext, build_bb_t *bb, app_pc start,
                      uint initial_flags, bool for_trace, instrlist_t **unmangled_ilist)
 {
@@ -5062,7 +5093,10 @@ init_interp_build_bb(dcontext_t *dcontext, build_bb_t *bb, app_pc start,
          * Because the module load event is now on 1st exec, we need to trigger
          * it now so the client can adjust the null instru list:
          */
-        check_new_page_start(dcontext, bb);
+        if (!check_new_page_start(dcontext, bb)) {
+            bb_build_abort(dcontext, true /*clean vm area*/, false /*don't unlock*/);
+            return false;
+        }
         bb->checked_start_vmarea = true;
         if (!os_module_get_flag(bb->start_pc, MODULE_NULL_INSTRUMENT))
             bb->pass_to_client = true;
@@ -5098,6 +5132,7 @@ init_interp_build_bb(dcontext_t *dcontext, build_bb_t *bb, app_pc start,
     }
     /* we need to clone the ilist pre-mangling */
     bb->unmangled_ilist = unmangled_ilist;
+    return true;
 }
 
 static inline void
@@ -5135,7 +5170,11 @@ build_basic_block_fragment(dcontext_t *dcontext, app_pc start, uint initial_flag
      */
     image_entry = check_for_image_entry(start);
 
-    init_interp_build_bb(dcontext, &bb, start, initial_flags, for_trace, unmangled_ilist);
+    if (!init_interp_build_bb(dcontext, &bb, start, initial_flags, for_trace,
+                              unmangled_ilist)) {
+        f = NULL;
+        goto build_basic_block_fragment_done;
+    }
     if (at_native_exec_gateway(dcontext, start,
                                &bb.native_call _IF_DEBUG(false /*not xfer tgt*/))) {
         DODEBUG({ report_native_module(dcontext, bb.start_pc); });
@@ -5144,9 +5183,13 @@ build_basic_block_fragment(dcontext_t *dcontext, app_pc start, uint initial_flag
          * contains no app code) so we don't need it. */
         bb.record_translation = false;
         build_native_exec_bb(dcontext, &bb);
+        if (dcontext->bb_build_info == NULL) { /* Aborted prepop. */
+            f = NULL;
+            goto build_basic_block_fragment_done;
+        }
     } else {
         build_bb_ilist(dcontext, &bb);
-        if (dcontext->bb_build_info == NULL) { /* going native */
+        if (dcontext->bb_build_info == NULL) { /* Going native, or aborted prepop. */
             f = NULL;
             goto build_basic_block_fragment_done;
         }
@@ -5157,14 +5200,21 @@ build_basic_block_fragment(dcontext_t *dcontext, app_pc start, uint initial_flag
             instrlist_clear_and_destroy(dcontext, bb.ilist);
             vm_area_destroy_list(dcontext, bb.vmlist);
             dcontext->bb_build_info = NULL;
-            init_interp_build_bb(dcontext, &bb, start, initial_flags, for_trace,
-                                 unmangled_ilist);
+            if (!init_interp_build_bb(dcontext, &bb, start, initial_flags, for_trace,
+                                      unmangled_ilist)) {
+                f = NULL;
+                goto build_basic_block_fragment_done;
+            }
             /* PR 232617 - build_native_exec_bb doesn't support setting
              * translation info, but it also doesn't pass the built bb to the
              * client (it contains no app code) so we don't need it. */
             bb.record_translation = false;
             bb.native_call = is_call;
             build_native_exec_bb(dcontext, &bb);
+            if (dcontext->bb_build_info == NULL) { /* Aborted prepop. */
+                f = NULL;
+                goto build_basic_block_fragment_done;
+            }
         }
     }
     /* case 9652: we do not want to persist the image entry point, so we keep

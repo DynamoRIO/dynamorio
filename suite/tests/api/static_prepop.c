@@ -1,5 +1,5 @@
 /* **********************************************************
- * Copyright (c) 2017-2022 Google, Inc.  All rights reserved.
+ * Copyright (c) 2017-2026 Google, Inc.  All rights reserved.
  * **********************************************************/
 
 /*
@@ -48,6 +48,10 @@ void
 asm_label3(void);
 void
 asm_return(void);
+void
+asm_invalid(void);
+static void *dr_heap_ptr;
+static char *no_access_page;
 static bool bb_seen_func;
 static bool bb_seen_label1;
 static bool bb_seen_label2;
@@ -73,6 +77,9 @@ event_bb(void *drcontext, void *tag, instrlist_t *bb, bool for_trace, bool trans
         dr_fprintf(STDERR, "bb asm_label3\n");
     else if (tag == asm_return)
         dr_fprintf(STDERR, "bb asm_return\n");
+    else if (tag == asm_invalid || tag == no_access_page || tag == dr_heap_ptr ||
+             tag == NULL || tag == (app_pc)0x1000)
+        dr_fprintf(STDERR, "ERROR: unexpected bb for bad tag %p\n", tag);
 
     /* Test instrumentation. */
     dr_insert_clean_call(drcontext, bb, instrlist_first(bb), clean_callee, false, 0);
@@ -82,6 +89,8 @@ event_bb(void *drcontext, void *tag, instrlist_t *bb, bool for_trace, bool trans
 static void
 event_exit(void)
 {
+    dr_global_free(dr_heap_ptr, 16);
+    dr_heap_ptr = NULL;
     dr_fprintf(STDERR, "Exit event\n");
 }
 
@@ -101,6 +110,7 @@ DR_EXPORT void
 dr_client_main(client_id_t id, int argc, const char *argv[])
 {
     print("in dr_client_main\n");
+    dr_heap_ptr = dr_global_alloc(16);
     dr_register_bb_event(event_bb);
     dr_register_exit_event(event_exit);
     if (!dr_register_post_attach_event(event_post_attach))
@@ -127,9 +137,10 @@ int
 main(int argc, const char *argv[])
 {
     bool success;
-    app_pc tags[] = { (app_pc)asm_func, (app_pc)asm_label1, (app_pc)asm_label2,
-                      (app_pc)asm_label3, (app_pc)asm_return };
     app_pc return_tags[] = { (app_pc)asm_return };
+
+    no_access_page = allocate_mem(PAGE_SIZE, 0);
+    assert(no_access_page != NULL);
 
     // For testing ibt prepop, we want bb's to be indirect branch targets.
     if (!my_setenv("DYNAMORIO_OPTIONS",
@@ -147,6 +158,22 @@ main(int argc, const char *argv[])
         bool got_stats = dr_get_stats(&stats);
         assert(got_stats);
         assert(stats.basic_block_count == 0);
+        /* Test i#8402: include unmapped, unreadable, DR-internal, and invalid-instr
+         * tags to verify dr_prepopulate_cache() skips them cleanly rather than
+         * forging an exception and entering an infinite dispatch loop.
+         */
+        app_pc tags[] = {
+            NULL,
+            (app_pc)0x1000,
+            (app_pc)no_access_page,
+            (app_pc)dr_heap_ptr,
+            (app_pc)asm_invalid,
+            (app_pc)asm_func,
+            (app_pc)asm_label1,
+            (app_pc)asm_label2,
+            (app_pc)asm_label3,
+            (app_pc)asm_return,
+        };
 #    ifdef ARM
         /* Our asm is arm, not thumb. */
         dr_isa_mode_t old_mode;
@@ -197,6 +224,7 @@ main(int argc, const char *argv[])
         if (do_some_work() < 0)
             print("error in computation\n");
     }
+    free_mem(no_access_page, PAGE_SIZE);
     print("all done\n");
     return 0;
 }
@@ -245,6 +273,22 @@ ADDRTAKEN_LABEL(asm_label2:)
 ADDRTAKEN_LABEL(asm_label3:)
         INC(ARG4)
         RETURN
+        END_FUNC(FUNCNAME)
+
+#undef FUNCNAME
+#define FUNCNAME asm_invalid
+        DECLARE_FUNC(FUNCNAME)
+GLOBAL_LABEL(FUNCNAME:)
+#   ifdef X86
+        /* Unallocated x86/x64 opcode. */
+        RAW(df) RAW(fa)
+#   elif defined(ARM)
+        /* Unallocated A32 opcode (0xff000000). */
+        RAW(00) RAW(00) RAW(00) RAW(ff)
+#   else
+        /* Unallocated AArch64 / RISC-V opcode (0xffffffff). */
+        RAW(ff) RAW(ff) RAW(ff) RAW(ff)
+#   endif
         END_FUNC(FUNCNAME)
 
 
