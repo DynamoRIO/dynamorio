@@ -10683,7 +10683,9 @@ test_record_hardware_event_kernel_regions()
                                             test_util::mock_record_reader_t>();
 }
 
+// Testing update_next_record() override.
 static constexpr int UPDATE_RECORD_NUM_INSTRS = 6;
+static constexpr memref_pid_t UPDATE_RECORD_PID = 1;
 
 // Returns a single-threaded input with interleaved instructions and reads.
 // Addresses differ per input so that a stale phys_rest cannot match by accident.
@@ -10694,7 +10696,7 @@ make_update_record_test_input(memref_tid_t tid)
     std::vector<trace_entry_t> refs = {
         test_util::make_header(TRACE_ENTRY_VERSION),
         test_util::make_thread(tid),
-        test_util::make_pid(1),
+        test_util::make_pid(UPDATE_RECORD_PID),
         test_util::make_version(TRACE_ENTRY_VERSION),
         test_util::make_timestamp(10),
     };
@@ -10715,6 +10717,7 @@ class test_update_record_memref_scheduler_t
 public:
     static constexpr uint32_t NUM_TRANSLATIONS = 3;
     static constexpr addr_t PHYS_OFFSET = 0x10000;
+    static constexpr uint64_t TRANSLATION_SIZE = 4096;
     int update_next_record_calls = 0;
 
     explicit test_update_record_memref_scheduler_t(int num_outputs)
@@ -10722,15 +10725,21 @@ public:
     {
     }
 
-    // Checks the fields set by fill_phys().
+    // Checks the fields set by fill_phys() on an instruction or data record.
     static void
-    check_phys(addr_t addr, const memref_phys_t &phys0, uint32_t num_translations,
-               const memref_phys_t *phys_rest)
+    check_phys(const memref_t &memref)
     {
-        assert(phys0.addr == addr + PHYS_OFFSET);
-        assert(num_translations == NUM_TRANSLATIONS);
-        for (uint32_t i = 0; i < NUM_TRANSLATIONS - 1; ++i)
-            assert(phys_rest[i].addr == addr + (i + 2) * PHYS_OFFSET);
+        const bool is_instr = type_is_instr(memref.instr.type);
+        const addr_t addr = is_instr ? memref.instr.addr : memref.data.addr;
+        const memref_phys_t *phys_rest =
+            is_instr ? memref.instr.phys_rest : memref.data.phys_rest;
+        assert(phys_rest != nullptr);
+        assert(memref_num_translations(memref) == NUM_TRANSLATIONS);
+        for (uint32_t i = 0; i < NUM_TRANSLATIONS; ++i) {
+            const memref_phys_t &phys = memref_phys(memref, i);
+            assert(phys.addr == addr + (i + 1) * PHYS_OFFSET);
+            assert(phys.translation_size == TRANSLATION_SIZE);
+        }
     }
 
 protected:
@@ -10749,18 +10758,19 @@ protected:
     }
 
 private:
-    // The translations after the first are kept in per-output storage, as phys_rest
-    // only needs to stay valid until the next record on the same output.
+    // Translation i is at addr + (i + 1) * PHYS_OFFSET. The translations after the
+    // first are kept in per-output storage, as phys_rest only needs to stay valid
+    // until the next record on the same output.
     void
     fill_phys(scheduler_t::output_ordinal_t output, addr_t addr, memref_phys_t &phys0,
               uint32_t &num_translations, const memref_phys_t *&phys_rest)
     {
-        phys0.addr = addr + PHYS_OFFSET;
+        phys0 = { addr + PHYS_OFFSET, TRANSLATION_SIZE };
         num_translations = NUM_TRANSLATIONS;
         std::vector<memref_phys_t> &rest = phys_rest_storage_[output];
         rest.resize(NUM_TRANSLATIONS - 1);
-        for (uint32_t i = 0; i < NUM_TRANSLATIONS - 1; ++i)
-            rest[i].addr = addr + (i + 2) * PHYS_OFFSET;
+        for (uint32_t i = 1; i < NUM_TRANSLATIONS; ++i)
+            rest[i - 1] = { addr + (i + 1) * PHYS_OFFSET, TRANSLATION_SIZE };
         phys_rest = rest.data();
     }
 
@@ -10791,9 +10801,14 @@ test_update_next_record_override()
     std::cerr << "\n----------------\nTesting update_next_record override\n";
     // Test memref_t scheduler.
     {
-        // Create two threads inputs.
+        // Create more single-thread workloads than outputs, so that inputs switch
+        // among outputs.
+        static constexpr int NUM_INPUTS = 3;
+        static constexpr int NUM_OUTPUTS = 2;
+        static constexpr memref_tid_t TID_BASE = 100;
         std::vector<scheduler_t::input_workload_t> sched_inputs;
-        for (memref_tid_t tid : { 100, 101 }) {
+        for (int i = 0; i < NUM_INPUTS; ++i) {
+            memref_tid_t tid = TID_BASE + i;
             std::vector<scheduler_t::input_reader_t> readers;
             readers.emplace_back(
                 std::unique_ptr<test_util::mock_reader_t>(
@@ -10809,42 +10824,69 @@ test_update_next_record_override()
         // A short quantum forces input switches. Each switch queues the record that
         // triggered it, which must still reach update_next_record() exactly once.
         sched_ops.quantum_duration_instrs = 2;
-        static constexpr int NUM_OUTPUTS = 1;
         test_update_record_memref_scheduler_t scheduler(NUM_OUTPUTS);
         if (scheduler.init(sched_inputs, NUM_OUTPUTS, std::move(sched_ops)) !=
             scheduler_t::STATUS_SUCCESS)
             assert(false);
-        scheduler_t::stream_t *stream = scheduler.get_stream(0);
+        std::vector<scheduler_t::stream_t *> outputs(NUM_OUTPUTS, nullptr);
+        for (int i = 0; i < NUM_OUTPUTS; ++i)
+            outputs[i] = scheduler.get_stream(i);
+        std::vector<bool> eof(NUM_OUTPUTS, false);
+        int num_eof = 0;
         int records = 0;
         int instrs = 0;
         int reads = 0;
-        memref_t memref;
-        for (scheduler_t::stream_status_t status = stream->next_record(memref);
-             status != scheduler_t::STATUS_EOF; status = stream->next_record(memref)) {
-            assert(status == scheduler_t::STATUS_OK);
-            ++records;
+        while (num_eof < NUM_OUTPUTS) {
+            // Read one record from each output before checking any of them, so that
+            // phys_rest storage shared across outputs would be caught.
+            std::vector<memref_t> memrefs;
+            for (int i = 0; i < NUM_OUTPUTS; ++i) {
+                if (eof[i])
+                    continue;
+                memref_t memref;
+                scheduler_t::stream_status_t status = outputs[i]->next_record(memref);
+                if (status == scheduler_t::STATUS_EOF) {
+                    eof[i] = true;
+                    ++num_eof;
+                    continue;
+                }
+                if (status == scheduler_t::STATUS_IDLE ||
+                    status == scheduler_t::STATUS_WAIT)
+                    continue;
+                assert(status == scheduler_t::STATUS_OK);
+                ++records;
+                // The base update_next_record() must still run. It puts the workload
+                // ordinal in the top bits of the tid and pid.
+                int64_t workload = outputs[i]->get_workload_id();
+                assert(memref.marker.tid ==
+                       ((workload << MEMREF_ID_WORKLOAD_SHIFT) | outputs[i]->get_tid()));
+                assert(memref.marker.pid ==
+                       ((workload << MEMREF_ID_WORKLOAD_SHIFT) | UPDATE_RECORD_PID));
+                memrefs.push_back(memref);
+            }
             // Every record, including those that waited in an input's queue, must
             // carry its own translations, with phys_rest still valid.
-            if (type_is_instr(memref.instr.type)) {
-                test_update_record_memref_scheduler_t::check_phys(
-                    memref.instr.addr, memref.instr.phys0, memref.instr.num_translations,
-                    memref.instr.phys_rest);
-                ++instrs;
-            } else if (memref.data.type == TRACE_TYPE_READ) {
-                test_update_record_memref_scheduler_t::check_phys(
-                    memref.data.addr, memref.data.phys0, memref.data.num_translations,
-                    memref.data.phys_rest);
-                ++reads;
+            for (const memref_t &memref : memrefs) {
+                if (type_is_instr(memref.instr.type)) {
+                    test_update_record_memref_scheduler_t::check_phys(memref);
+                    ++instrs;
+                } else if (memref.data.type == TRACE_TYPE_READ) {
+                    test_update_record_memref_scheduler_t::check_phys(memref);
+                    ++reads;
+                }
             }
         }
-        // Two inputs.
-        assert(instrs == 2 * UPDATE_RECORD_NUM_INSTRS);
-        assert(reads == 2 * UPDATE_RECORD_NUM_INSTRS);
-        // Exactly one call per returned record: an extra call on a queued record
+        assert(instrs == NUM_INPUTS * UPDATE_RECORD_NUM_INSTRS);
+        assert(reads == NUM_INPUTS * UPDATE_RECORD_NUM_INSTRS);
+        // Exactly one call per returned record. An extra call on a queued record
         // would make this larger.
         assert(scheduler.update_next_record_calls == records);
-        assert(stream->get_schedule_statistic(
-                   memtrace_stream_t::SCHED_STAT_SWITCH_INPUT_TO_INPUT) > 0);
+        int64_t switches = 0;
+        for (int i = 0; i < NUM_OUTPUTS; ++i) {
+            switches += static_cast<int64_t>(outputs[i]->get_schedule_statistic(
+                memtrace_stream_t::SCHED_STAT_SWITCH_INPUT_TO_INPUT));
+        }
+        assert(switches > 0);
     }
     // Test trace_entry_t scheduler.
     {
