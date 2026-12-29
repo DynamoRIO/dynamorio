@@ -46,3 +46,27 @@ void
 foo_export(void)
 {
 }
+
+#ifdef WINDOWS
+#    define TLS_ATTR __declspec(thread)
+#    define STATIC_TLS_INIT_VAL 0x5a5a1234
+
+/* Static TLS in an auxiliary library is what exercises the private loader's
+ * late-load support on Windows.
+ */
+static TLS_ATTR unsigned int static_tls_test = STATIC_TLS_INIT_VAL;
+
+EXPORT
+unsigned int
+tls_read(void)
+{
+    return static_tls_test;
+}
+
+EXPORT
+void
+tls_write(unsigned int value)
+{
+    static_tls_test = value;
+}
+#endif
