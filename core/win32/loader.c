@@ -2609,17 +2609,20 @@ privload_os_finalize(privmod_t *mod)
     LOG(GLOBAL, LOG_LOADER, 2, "%s has %d TLS bytes (init: " PFX ")\n", mod->name,
         opd->tls_size, opd->tls_init_data);
 
+    /* A TLS directory can contain callbacks without any static TLS data. */
+    if (opd->tls_size == 0)
+        return;
+
     ASSERT_OWN_RECURSIVE_LOCK(true, &privload_lock);
-    if (!mod->externally_loaded && !should_swap_teb_static_tls()) {
+    if (!should_swap_teb_static_tls()) {
         /* Without TEB static-TLS swapping there is no per-thread private array
          * at all: priv_static_tls is NULL on every thread and the library's
          * compiled TLS accesses cannot be satisfied.  Fail cleanly here rather
          * than crashing later in privload_call_entry() or in the library.
          */
-        REPORT_FATAL_ERROR_AND_EXIT(
-            PRIVATE_LIBRARY_STATIC_TLS_REQUIRES_ISOLATION, 3, get_application_name(),
-            get_application_pid(),
-            "Private library static TLS requires TEB isolation (private PEB)");
+        REPORT_FATAL_ERROR_AND_EXIT(PRIVATE_LIBRARY_STATIC_TLS_REQUIRES_ISOLATION, 3,
+                                    get_application_name(), get_application_pid(),
+                                    mod->name);
     }
     SELF_UNPROTECT_DATASEC(DATASEC_RARELY_PROT);
     opd->tls_idx = tls_next_idx++;
@@ -2643,8 +2646,7 @@ privload_os_finalize(privmod_t *mod)
      * Threads created later start with zeroed slots and initialize every
      * module through the regular thread-init entry walk.
      */
-    if (!mod->externally_loaded && should_swap_teb_static_tls())
-        privload_initialize_tls_existing_threads(mod);
+    privload_initialize_tls_existing_threads(mod);
 }
 
 /***************************************************************************/
