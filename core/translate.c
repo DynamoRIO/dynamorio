@@ -184,11 +184,18 @@ instr_is_rseq_mangling(dcontext_t *dcontext, instr_t *inst)
         opnd_t memref = instr_get_src(inst, 0);
         int disp = opnd_get_disp(memref);
         if (reg_is_gpr(dst) && reg_is_pointer_sized(dst) &&
-            opnd_get_index(memref) == DR_REG_NULL &&
-            disp ==
+            opnd_get_index(memref) == DR_REG_NULL) {
+            if (disp ==
                 offsetof(dcontext_t, rseq_entry_state) +
                     sizeof(reg_t) * (dst - DR_REG_START_GPR))
-            return true;
+                return true;
+#        ifdef AARCH64
+            if (disp ==
+                offsetof(dcontext_t, rseq_entry_state) +
+                    sizeof(reg_t) * (DR_REG_SP - DR_REG_START_GPR))
+                return true;
+#        endif
+        }
     } else if (instr_get_opcode(inst) ==
                    IF_X86_ELSE(OP_mov_st, IF_RISCV64_ELSE(OP_sw, OP_str)) &&
                opnd_is_reg(instr_get_src(inst, 0)) &&
@@ -197,15 +204,46 @@ instr_is_rseq_mangling(dcontext_t *dcontext, instr_t *inst)
         opnd_t memref = instr_get_dst(inst, 0);
         int disp = opnd_get_disp(memref);
         if (reg_is_gpr(dst) && reg_is_pointer_sized(dst) &&
-            opnd_get_index(memref) == DR_REG_NULL &&
-            disp ==
+            opnd_get_index(memref) == DR_REG_NULL) {
+            if (disp ==
                 offsetof(dcontext_t, rseq_entry_state) +
                     sizeof(reg_t) * (dst - DR_REG_START_GPR))
+                return true;
+#        ifdef AARCH64
+            if (disp ==
+                offsetof(dcontext_t, rseq_entry_state) +
+                    sizeof(reg_t) * (DR_REG_SP - DR_REG_START_GPR))
+                return true;
+#        endif
+        }
+    }
+#        ifdef X86
+    if (instr_get_opcode(inst) == OP_mov_imm && opnd_is_reg(instr_get_dst(inst, 0)) &&
+        reg_is_gpr(opnd_get_reg(instr_get_dst(inst, 0))) &&
+        reg_is_pointer_sized(opnd_get_reg(instr_get_dst(inst, 0))))
+        return true;
+    if (instr_get_opcode(inst) == OP_mov_st &&
+        opnd_is_base_disp(instr_get_dst(inst, 0)) &&
+        opnd_get_index(instr_get_dst(inst, 0)) == DR_REG_NULL) {
+        int disp = opnd_get_disp(instr_get_dst(inst, 0));
+        if (disp == EXIT_REASON_OFFSET || disp == rseq_get_tls_ptr_offset())
             return true;
     }
-#        ifdef AARCH64
+#        elif defined(AARCH64)
     if (instr_get_opcode(inst) == OP_mrs &&
         opnd_get_reg(instr_get_src(inst, 0)) == LIB_SEG_TLS)
+        return true;
+    if (instr_is_tls_restore(inst, REG_NULL /*don't care*/,
+                             os_get_app_tls_base_offset(TLS_REG_LIB)))
+        return true;
+    /* Match XINST_CREATE_move to/from DR_REG_SP (ADD Xd, Xn, #0). */
+    if (instr_get_opcode(inst) == OP_add && instr_num_dsts(inst) == 1 &&
+        instr_num_srcs(inst) >= 2 && opnd_is_reg(instr_get_dst(inst, 0)) &&
+        opnd_is_reg(instr_get_src(inst, 0)) &&
+        (opnd_get_reg(instr_get_dst(inst, 0)) == DR_REG_SP ||
+         opnd_get_reg(instr_get_src(inst, 0)) == DR_REG_SP) &&
+        opnd_is_immed_int(instr_get_src(inst, 1)) &&
+        opnd_get_immed_int(instr_get_src(inst, 1)) == 0)
         return true;
     if (instr_get_opcode(inst) == OP_movz || instr_get_opcode(inst) == OP_movk)
         return true;
