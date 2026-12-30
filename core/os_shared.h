@@ -201,6 +201,10 @@ void
 os_thread_sleep(uint64 milliseconds);
 bool
 os_thread_suspend(thread_record_t *tr);
+#ifdef UNIX
+bool
+os_thread_is_suspended(thread_record_t *tr);
+#endif
 bool
 os_thread_resume(thread_record_t *tr);
 bool

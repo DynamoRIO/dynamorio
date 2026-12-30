@@ -3597,6 +3597,11 @@ if (UNIX AND NOT RISCV64)
   if (X64) # TODO i#4664: Fix crash in vsyscall hook under native threads.
     tobuild_api(api.detach_signal api/detach_signal.cpp "" "" OFF OFF OFF)
     link_with_pthread(api.detach_signal)
+    if (LINUX AND NOT ANDROID)
+      # i#8405: Test detach under RLIMIT_SIGPENDING exhaustion.
+      tobuild_api(api.detach_sigpending api/detach_sigpending.c "" "" OFF OFF OFF)
+      link_with_pthread(api.detach_sigpending)
+    endif ()
   endif ()
 endif ()
 if (NOT WIN32 AND NOT RISCV64) # XXX i#2611: fix for Windows
