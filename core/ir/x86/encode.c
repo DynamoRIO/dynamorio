@@ -1592,6 +1592,9 @@ opnd_type_ok(decode_info_t *di /*prefixes field is IN/OUT; x86_mode is IN*/, opn
          * have separate types (TYPE_C and TYPE_D).
          */
         return (opnd_is_reg(opnd) &&
+                /* A 64-bit GPR has the same size as an MMX register. */
+                ((optype != TYPE_P && optype != TYPE_P_MODRM) ||
+                 reg_is_mmx(opnd_get_reg(opnd))) &&
                 reg_size_ok(di, opnd_get_reg(opnd), optype, opsize, false /*!addr*/) &&
                 reg_rm_selectable(opnd_get_reg(opnd))); /* reg, not rm, but see above */
     case TYPE_C:
@@ -1646,6 +1649,11 @@ opnd_type_ok(decode_info_t *di /*prefixes field is IN/OUT; x86_mode is IN*/, opn
         return (opnd_is_far_pc(opnd) || opnd_is_far_instr(opnd));
     }
     case TYPE_O:
+        /* An address in the low 4GB above 2GB needs addr32 (see
+         * opnd_create_far_abs_addr()), as mem_size_ok() does for modrm forms.
+         */
+        if (opnd_is_base_disp(opnd) && opnd_is_disp_short_addr(opnd))
+            di->prefixes |= PREFIX_ADDR;
         return ((opnd_is_abs_addr(opnd) ||
 #ifdef X64
                  /* We'll take a relative address that rip-rel won't reach:
@@ -2054,8 +2062,8 @@ encode_immed(decode_info_t *di, byte *pc)
             int len;
             size = resolve_variable_size(di, di->size_immed, false);
             len = opnd_size_in_bytes(size);
-            /* offset is from start of next instruction */
-            val = di->immed - ((ptr_int_t)pc + len);
+            /* offset is from start of next instruction, at its final location */
+            val = di->immed - ((ptr_int_t)(pc - di->start_pc + di->final_pc) + len);
         } else if (di->immed_subtract_length) {
             /* this code means that the immed holds not the absolute pc but
              * the offset not counting the instruction length
