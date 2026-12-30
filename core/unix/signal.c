@@ -4611,7 +4611,8 @@ interrupted_inlined_syscall(dcontext_t *dcontext, fragment_t *f,
 /* i#1145: auto-restart syscalls interrupted by signals */
 static bool
 adjust_syscall_for_restart(dcontext_t *dcontext, thread_sig_info_t *info, int sig,
-                           sigcontext_t *sc, fragment_t *f, reg_t orig_retval_reg)
+                           sigcontext_t *sc, fragment_t *f, reg_t orig_retval_reg,
+                           bool force_restart)
 {
     byte *pc = (byte *)sc->SC_XIP;
     int sys_inst_len;
@@ -4624,17 +4625,19 @@ adjust_syscall_for_restart(dcontext_t *dcontext, thread_sig_info_t *info, int si
          */
         return false;
     }
-    /* Don't restart if the app's handler says not to */
-    if (info->sighand->action[sig] != NULL &&
-        !TESTANY(SA_RESTART, info->sighand->action[sig]->flags)) {
-        return false;
+    if (!force_restart) {
+        /* Don't restart if the app's handler says not to */
+        if (info->sighand->action[sig] != NULL &&
+            !TESTANY(SA_RESTART, info->sighand->action[sig]->flags)) {
+            return false;
+        }
+        /* XXX i#1145: some syscalls are never restarted when interrupted by a signal.
+         * We check those that are simple to distinguish below, but not all are.  We have
+         * this under an option so it can be disabled if necessary.
+         */
+        if (!DYNAMO_OPTION(restart_syscalls))
+            return false;
     }
-    /* XXX i#1145: some syscalls are never restarted when interrupted by a signal.
-     * We check those that are simple to distinguish below, but not all are.  We have
-     * this under an option so it can be disabled if necessary.
-     */
-    if (!DYNAMO_OPTION(restart_syscalls))
-        return false;
 
     /* Now that we use SA_RESTART we rely on that and ignore our own
      * inaccurate check sysnum_is_not_restartable(sysnum).
@@ -5061,7 +5064,14 @@ record_pending_signal(dcontext_t *dcontext, int sig, kernel_ucontext_t *ucxt,
              * interrupted so we know we haven't executed it yet).
              */
             if (is_after_syscall_address(dcontext, pc + syslen) &&
-                !is_sigreturn_syscall_number(sc->SC_SYSNUM_REG)) {
+                !is_sigreturn_syscall_number(sc->SC_SYSNUM_REG)
+#ifdef SYS_rseq
+                /* SYS_rseq cannot block or return EINTR in Linux, so being at the
+                 * syscall PC means it has not executed yet.
+                 */
+                && sc->SC_SYSNUM_REG != SYS_rseq
+#endif
+            ) {
                 LOG(THREAD, LOG_ASYNCH, 2,
                     "Adjusting interrupted auto-restart syscall from " PFX " to " PFX
                     "\n",
@@ -5097,8 +5107,12 @@ record_pending_signal(dcontext_t *dcontext, int sig, kernel_ucontext_t *ucxt,
         }
     } else if (get_at_syscall(dcontext) &&
                (ptr_uint_t)pc == ((ptr_uint_t)vsyscall_sysenter_return_pc - syslen) &&
-               /* See i#2995 comment above: rule out sigreturn */
-               !is_sigreturn_syscall_number(sc->SC_SYSNUM_REG)) {
+               /* See i#2995 comment above: rule out sigreturn and SYS_rseq. */
+               !is_sigreturn_syscall_number(sc->SC_SYSNUM_REG)
+#ifdef SYS_rseq
+               && sc->SC_SYSNUM_REG != SYS_rseq
+#endif
+    ) {
         LOG(THREAD, LOG_ASYNCH, 2,
             "record_pending_signal(%d) from restart-vsyscall " PFX "\n", sig, pc);
         /* While the kernel points at int 0x80 for a restart, we leverage our
@@ -5306,13 +5320,16 @@ record_pending_signal(dcontext_t *dcontext, int sig, kernel_ucontext_t *ucxt,
              */
             copy_frame_to_pending(dcontext, sig, frame, access_address);
 
-            /* i#1145: check whether we should auto-restart an interrupted syscall */
+            /* i#1145: check whether we should auto-restart an interrupted syscall.
+             * If the signal was blocked on this thread and only recorded for
+             * rerouting (reroute == true), we must always restart the syscall.
+             */
             if (at_auto_restart_syscall) {
                 /* Adjust the pending frame to restart the syscall, if applicable */
                 sigframe_rt_t *frame = &(info->sigpending[sig]->rt_frame);
                 sigcontext_t *sc_pend = get_sigcontext_from_rt_frame(frame);
                 if (adjust_syscall_for_restart(dcontext, info, sig, sc_pend, f,
-                                               orig_retval_reg)) {
+                                               orig_retval_reg, reroute)) {
                     /* We're going to re-start this syscall after we go
                      * back to d_r_dispatch, run the post-syscall handler (for -EINTR),
                      * and deliver the signal.  We've adjusted the sigcontext
@@ -6452,6 +6469,12 @@ execute_handler_from_dispatch(dcontext_t *dcontext, int sig)
         LOG(THREAD, LOG_ASYNCH, 2, "%s: not delivering!\n",
             (action == DR_SIGNAL_SUPPRESS) ? "client suppressing signal"
                                            : "app signal handler is SIG_IGN");
+        if (info->sigpending[sig]->use_sigcontext) {
+            /* Restore the pre-EINTR syscall context so the syscall restarts. */
+            dcontext->next_tag = canonicalize_pc_target(dcontext, (app_pc)sc->SC_XIP);
+            ucontext_to_mcontext(get_mcontext(dcontext), uc);
+            IF_ARM(dr_set_isa_mode(dcontext, get_pc_mode_from_cpsr(sc), NULL));
+        }
         return false;
     } else if (action == DR_SIGNAL_BYPASS ||
                (info->sighand->action[sig] == NULL ||
@@ -7344,6 +7367,20 @@ receive_pending_signal(dcontext_t *dcontext)
              */
             if (!info->sigpending[sig]->unblocked_at_receipt &&
                 kernel_sigismember(&info->app_sigblocked, sig)) {
+                if (info->sigpending[sig]->use_sigcontext) {
+                    /* Restore the syscall restart context before rerouting or
+                     * skipping this blocked signal, so we never return a
+                     * spurious -EINTR to a thread that had the signal blocked.
+                     */
+                    sigframe_rt_t *frame = &info->sigpending[sig]->rt_frame;
+                    kernel_ucontext_t *uc = get_ucontext_from_rt_frame(frame);
+                    sigcontext_t *sc = get_sigcontext_from_rt_frame(frame);
+                    dcontext->next_tag =
+                        canonicalize_pc_target(dcontext, (app_pc)sc->SC_XIP);
+                    ucontext_to_mcontext(get_mcontext(dcontext), uc);
+                    IF_ARM(dr_set_isa_mode(dcontext, get_pc_mode_from_cpsr(sc), NULL));
+                    info->sigpending[sig]->use_sigcontext = false;
+                }
                 if (reroute_to_unmasked_thread(dcontext, &info->sigpending[sig]->rt_frame,
                                                sig)) {
                     temp = info->sigpending[sig];
