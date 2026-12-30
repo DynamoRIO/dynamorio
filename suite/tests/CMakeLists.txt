@@ -3545,6 +3545,8 @@ elseif (AARCH64)
     dis-a64-v84
     dis-a64-v85
     dis-a64-v87
+    dis-a64-v88
+    dis-a64-v89
     dis-a64-sve
     dis-a64-sve2
   )

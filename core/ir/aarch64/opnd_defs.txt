@@ -180,6 +180,8 @@
 ----------------xxxxxxxxxxxxxxxx  imm16_0    # imm16 at position 0
 ---------------x----------------  imm1_ew_16 # 1 bit symbolised imm, representing 90 or 270
 --------------?------??????xxxxx  z_imm13_bhsd_0 # sve vector reg, elsz depending on size value encoded within an 13 bit immediate from 5-17
+--------------xxxxxxxx----------  simm8_10   # signed 8 bit imm at pos 10 (17:10)
+--------------xxxxxxxx----------  uimm8_10   # unsigned 8 bit imm at pos 10 (17:10)
 --------------xxxxxxxxxxxxx-----  imm13_const # Const value within a 13 bit immediate from 5-17
 -------------xx------------xxxxx  z_size17_hsd_0 # z register with the size determined by bits 17-18
 -------------xx-------xxxxx-----  z_size17_hsd_5 # z register with the size determined by bits 17-18

@@ -318,6 +318,8 @@ proc_init_arch(void)
         LOG_FEATURE(FEATURE_FPACCOMBINE);
         LOG_FEATURE(FEATURE_CONSTPACFIELD);
         LOG_FEATURE(FEATURE_WFxT);
+        LOG_FEATURE(FEATURE_HBC);
+        LOG_FEATURE(FEATURE_CSSC);
 
         LOG(GLOBAL, LOG_TOP, 1, "ID_AA64MMFR2_EL1 = 0x%016lx\n",
             cpu_info.features.isa_features[AA64MMFR2]);
@@ -341,7 +343,7 @@ enable_all_test_cpu_features(void)
         FEATURE_MTE2,        FEATURE_FlagM2,      FEATURE_CONSTPACFIELD, FEATURE_SSBS,
         FEATURE_SSBS2,       FEATURE_DIT,         FEATURE_LSE2,          FEATURE_WFxT,
         FEATURE_FPAC,        FEATURE_FPACCOMBINE, FEATURE_LS64,          FEATURE_LS64V,
-        FEATURE_LS64ACCDATA, FEATURE_SB
+        FEATURE_LS64ACCDATA, FEATURE_SB,          FEATURE_HBC,           FEATURE_CSSC
     };
     for (int i = 0; i < BUFFER_SIZE_ELEMENTS(features); ++i) {
         proc_set_feature(features[i], true);

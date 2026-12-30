@@ -97,6 +97,7 @@ instr_branch_type(instr_t *cti_instr)
     switch (opcode) {
     case OP_b:
     case OP_bcond:
+    case OP_bccond:
     case OP_cbnz:
     case OP_cbz:
     case OP_tbnz:
@@ -194,8 +195,8 @@ bool
 instr_is_cbr_arch(instr_t *instr)
 {
     int opc = instr->opcode;                   /* caller ensures opcode is valid */
-    return (opc == OP_bcond ||                 /* clang-format: keep */
-            opc == OP_cbnz || opc == OP_cbz || /* clang-format: keep */
+    return (opc == OP_bcond || opc == OP_bccond || /* clang-format: keep */
+            opc == OP_cbnz || opc == OP_cbz ||     /* clang-format: keep */
             opc == OP_tbnz || opc == OP_tbz);
 }
 
