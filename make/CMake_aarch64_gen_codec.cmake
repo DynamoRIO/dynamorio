@@ -1,5 +1,5 @@
 # **********************************************************
-# Copyright (c) 2020-2021 Google, Inc.   All rights reserved.
+# Copyright (c) 2020-2026 Google, Inc.   All rights reserved.
 # Copyright (c) 2018-2024 Arm Limited    All rights reserved.
 # **********************************************************
 
@@ -29,7 +29,8 @@
 # OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
 # DAMAGE.
 
-# Commands to automatically create the codec files from core/arch/aarch64/codec.txt.
+# Commands to automatically create the codec files from
+# core/ir/aarch64/opnd_defs.txt and core/ir/aarch64/codec_<version>.txt.
 find_package(Python3)
 
 if (NOT PYTHON3_FOUND)

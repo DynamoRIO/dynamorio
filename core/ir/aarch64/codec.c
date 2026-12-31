@@ -1847,7 +1847,7 @@ encode_sized_p(uint pos_start, uint size_start, uint min_size, uint max_size, op
 
 /*******************************************************************************
  * Pairs of functions for decoding and encoding each type of operand, as listed in
- * "codec.txt". Try to keep these short: perhaps a tail call to a function in the
+ * "opnd_defs.txt". Try to keep these short: perhaps a tail call to a function in the
  * previous section.
  */
 
@@ -9327,7 +9327,8 @@ encode_opnd_wx16(uint enc, int opcode, byte *pc, opnd_t opnd, OUT uint *enc_out)
 }
 
 /*******************************************************************************
- * Pairs of functions for decoding and encoding opndsets, as listed in "codec.txt".
+ * Pairs of functions for decoding and encoding opndsets, as listed in
+ * "codec_<version>.txt".
  * Currently all branch instructions are handled in this way.
  */
 
@@ -9775,7 +9776,7 @@ decode_common(dcontext_t *dcontext, byte *pc, byte *orig_pc, instr_t *instr)
 
     if (!decoder_v80(enc, dcontext, orig_pc, instr)) {
         /* This clause handles undefined HINT instructions. See the comment
-         * 'Notes on specific instructions' in codec.txt for details. If the
+         * 'Notes on specific instructions' in codec_v80.txt for details. If the
          * decoder reads an undefined hint, a message with the unallocated
          * CRm:op2 field value is output and the encoding converted into a NOP
          * instruction.
@@ -9815,8 +9816,8 @@ decode_common(dcontext_t *dcontext, byte *pc, byte *orig_pc, instr_t *instr)
      * decoding of operands.
      *
      * Apart from explicit read/write from/to flags register using MRS and MSR,
-     * a field in codec.txt specifies whether instructions read/write from/to
-     * flags register.
+     * a field in codec_<version>.txt specifies whether instructions read/write
+     * from/to flags register.
      */
     opc = instr_get_opcode(instr);
     if (opc == OP_mrs && instr_num_srcs(instr) == 1 &&

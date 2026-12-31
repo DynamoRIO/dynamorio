@@ -1,4 +1,5 @@
 # **********************************************************
+# Copyright (c) 2026 Google, LLC       All rights reserved.
 # Copyright (c) 2016-2022 ARM Limited. All rights reserved.
 # **********************************************************
 
@@ -28,11 +29,8 @@
 # OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
 # DAMAGE.
 
-# This file defines instruction encodings for the Scalable Vector Extension
-# (SVE) and is a placeholder for future work. There are 1288 instructions in
-# the specification including their variants. This file is for version 1 of
-# SVE. Version 2 instructions will be defined in another codec_<version>.txt
-# file when implemented.
+# This file defines instruction encodings for Scalable Vector Extension (SVE)
+# instructions. SVE2 instructions are defined in codec_sve2.txt.
 
 # See header comments in codec_v80.txt and opnd_defs.txt to understand how
 # instructions are defined for the purposes of decode and encode code
