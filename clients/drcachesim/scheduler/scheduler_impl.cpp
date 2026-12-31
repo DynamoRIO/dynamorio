@@ -523,17 +523,15 @@ scheduler_impl_tmpl_t<trace_entry_t, record_reader_t>::get_reader(const std::str
     // TODO i#5675: Add support for other file formats.
     if (ends_with(path, ".sz"))
         return nullptr;
-#ifdef HAS_ZSTD
     if (ends_with(path, ".zst")) {
+#ifdef HAS_ZSTD
         return std::unique_ptr<dynamorio::drmemtrace::record_reader_t>(
             new zstd_record_file_reader_t(path, verbosity));
-    }
 #else
-    if (ends_with(path, ".zst")) {
         error_string_ = "Rebuild with zstd support to open " + path;
         return nullptr;
-    }
 #endif
+    }
 #ifdef HAS_ZIP
     if (ends_with(path, ".zip")) {
         return std::unique_ptr<dynamorio::drmemtrace::record_reader_t>(
@@ -1779,8 +1777,10 @@ scheduler_impl_tmpl_t<RecordType, ReaderType>::read_kernel_sequences(
     if (!trace_path.empty()) {
         reader = get_reader(trace_path, verbosity_);
         if (!reader || !reader->init()) {
-            error_string_ += "Failed to open file for kernel " + sequence_type +
-                " sequences: " + trace_path;
+            if (error_string_.empty()) {
+                error_string_ = "Failed to open file for kernel " + sequence_type +
+                    " sequences: " + trace_path;
+            }
             return sched_type_t::STATUS_ERROR_FILE_OPEN_FAILED;
         }
         reader_end = get_default_reader();
