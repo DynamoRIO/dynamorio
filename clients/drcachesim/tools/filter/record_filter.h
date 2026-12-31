@@ -1,5 +1,5 @@
 /* **********************************************************
- * Copyright (c) 2022-2025 Google, Inc.  All rights reserved.
+ * Copyright (c) 2022-2026 Google, Inc.  All rights reserved.
  * **********************************************************/
 
 /*
@@ -35,6 +35,7 @@
 
 #include <stdint.h>
 
+#include <atomic>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -197,14 +198,25 @@ protected:
         void *dcontext = nullptr;
     };
 
-    // For core-sharded we need to remember encodings for an input that were
-    // seen on a different core, as there is no reader_t remembering them for us.
+    struct per_shard_t;
+
+    // For core-sharded we need to remember encodings and v2p mappings for an input that
+    // was seen on a different core, as there is no reader_t remembering them for us.
     // XXX i#6635: Is this something the scheduler should help us with?
     struct per_input_t {
         // There should be no contention on the lock as each input is on
         // just one core at a time.
         std::mutex lock;
         std::unordered_map<addr_t, std::vector<trace_entry_t>> pc2encoding;
+        // Fast-path flag (published under lock) so traces without v2p markers skip
+        // locking on address-carrying records.
+        // XXX i#8245: If we add OFFLINE_FILE_TYPE_PHYSICAL_ADDR we can eliminate this.
+        std::atomic<bool> has_v2p { false };
+        virtual2physical_injector_t v2p;
+        // Track the last output shard and chunk ordinal so we reset per-chunk v2p
+        // tracking on new chunks or core-sharded migrations.
+        const per_shard_t *last_v2p_shard = nullptr;
+        uint64_t last_v2p_chunk_ordinal = 0;
     };
 
     struct per_shard_t {
@@ -218,6 +230,8 @@ protected:
         std::vector<void *> filter_shard_data;
         std::unordered_map<uint64_t, std::vector<trace_entry_t>> delayed_encodings;
         std::vector<trace_entry_t> last_encoding;
+        bool has_last_branch_target = false;
+        trace_entry_t last_branch_target;
         uint64_t input_entry_count;
         uint64_t output_entry_count;
         memtrace_stream_t *shard_stream;
@@ -258,6 +272,9 @@ protected:
 
     std::string
     process_markers(per_shard_t *per_shard, trace_entry_t &entry, bool &output);
+
+    std::string
+    process_v2p(per_shard_t *per_shard, const trace_entry_t &entry, bool output);
 
     std::string
     process_chunk_encodings(per_shard_t *per_shard, trace_entry_t &entry, bool output);
@@ -343,6 +360,7 @@ private:
     // XXX: We could use a read-write lock but C++11 doesn't have a ready-made one.
     // If we had the input count we could use an array and atomic reads.
     std::unordered_map<int64_t, std::unique_ptr<per_input_t>> input2info_;
+    bool removing_v2p_ = false;
 };
 
 } // namespace drmemtrace

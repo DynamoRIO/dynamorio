@@ -714,6 +714,14 @@ Application %1!s! (%2!s!). Private library static TLS limit crossed: %3!s!
 MessageId =
 Severity = Error
 Facility = DRCore
+SymbolicName = MSG_PRIVATE_LIBRARY_STATIC_TLS_REQUIRES_ISOLATION
+Language=English
+Application %1!s! (%2!s!). Private library static TLS requires TEB isolation: %3!s!
+.
+
+MessageId =
+Severity = Error
+Facility = DRCore
 SymbolicName = MSG_INJECTION_LIBRARY_MISSING
 Language=English
 Application %1!s! (%2!s!). The library %3!s! for child process injection is missing.

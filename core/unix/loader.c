@@ -1721,6 +1721,25 @@ redirect_getauxval(unsigned long type)
     return 0;
 }
 
+/* i#8394: glibc 2.35+ sched_getcpu() reads cpu_id via __rseq_offset in the
+ * private ld.so without checking __rseq_size.  Since ld.so startup never runs
+ * for our private copy, __rseq_offset can stay 0 (e.g., glibc 2.43), reading
+ * an unrelated TCB word (the upper 32 bits of the self-pointer on 64-bit x86)
+ * as a CPU ID.  Invoke SYS_getcpu directly instead (also avoiding private
+ * __vdso_getcpu issues on secondary threads).
+ */
+static int
+redirect_sched_getcpu(void)
+{
+    unsigned int cpu = 0;
+    ptr_int_t res = dynamorio_syscall(SYS_getcpu, 3, &cpu, NULL, NULL);
+    if (res < 0) {
+        privload_set_errno((int)-res);
+        return -1;
+    }
+    return (int)cpu;
+}
+
 static int
 redirect_dl_iterate_phdr(int (*callback)(struct dl_phdr_info *info, size_t size,
                                          void *data),
@@ -1882,6 +1901,8 @@ static const redirect_import_t redirect_imports[] = {
     { "dl_iterate_phdr", (app_pc)redirect_dl_iterate_phdr,
       (app_pc)redirect_dl_iterate_phdr_app },
     { "getauxval", (app_pc)redirect_getauxval },
+    /* i#8394: Avoid uninitialized __rseq_offset in private libc. */
+    { "sched_getcpu", (app_pc)redirect_sched_getcpu },
 #    if defined(ARM) && !defined(ANDROID)
     /* i#1717: C++ exceptions call this on ARM Linux */
     { "__gnu_Unwind_Find_exidx", (app_pc)redirect___gnu_Unwind_Find_exidx },

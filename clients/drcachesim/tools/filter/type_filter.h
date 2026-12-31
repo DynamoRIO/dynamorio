@@ -1,5 +1,5 @@
 /* **********************************************************
- * Copyright (c) 2022-2025 Google, Inc.  All rights reserved.
+ * Copyright (c) 2022-2026 Google, Inc.  All rights reserved.
  * **********************************************************/
 
 /*
@@ -123,6 +123,11 @@ public:
         per_shard_t *per_shard = reinterpret_cast<per_shard_t *>(shard_data);
         delete per_shard;
         return true;
+    }
+    bool
+    removes_marker_type(trace_marker_type_t type) const
+    {
+        return remove_marker_types_.find(type) != remove_marker_types_.end();
     }
 
 private:

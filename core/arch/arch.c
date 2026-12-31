@@ -565,11 +565,6 @@ shared_gencode_init(IF_X86_64_ELSE(gencode_mode_t gencode_mode, void))
     shared_gencode_emit(gencode _IF_X86_64(x86_mode));
     release_final_page(gencode);
 
-#ifdef WINDOWS
-    /* Ensure the swapping is known at init time and never changes. */
-    gencode_swaps_teb_tls = should_swap_teb_static_tls();
-#endif
-
     DOLOG(3, LOG_EMIT, {
         dump_emitted_routines(
             GLOBAL_DCONTEXT, GLOBAL,
@@ -763,6 +758,14 @@ d_r_arch_init(void)
         FATAL_USAGE_ERROR(CHECK_RETURNS_SSE2_REQUIRES_SSE2, 2, get_application_name(),
                           get_application_pid());
     }
+#endif
+
+#ifdef WINDOWS
+    /* Ensure the swapping is known at init time and never changes.  Record it
+     * even when x86 thread-private operation uses no shared gencode: thread-private
+     * gencode is generated later and must make the same immutable decision.
+     */
+    gencode_swaps_teb_tls = should_swap_teb_static_tls();
 #endif
 
     if (USE_SHARED_GENCODE()) {

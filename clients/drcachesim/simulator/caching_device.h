@@ -203,6 +203,11 @@ public:
     {
         return replacement_policy_->get_name();
     }
+    int
+    get_replace_policy_num_sets() const
+    {
+        return replacement_policy_->get_num_sets();
+    }
     virtual void
     set_replace_policy(std::unique_ptr<cache_replacement_policy_t> replacement_policy)
     {

@@ -31,6 +31,10 @@
  * DAMAGE.
  */
 
+#if defined(LINUX) && !defined(_GNU_SOURCE)
+#    define _GNU_SOURCE /* For sched_getcpu(). */
+#endif
+
 #include "dr_api.h"
 
 #include "dr_project_wide_defines.h" /* For BUFFER_SIZE_ELEMENTS and TEST*. */
@@ -48,6 +52,7 @@
 #    include <unistd.h>
 #    include <time.h>
 #    ifdef LINUX
+#        include <sched.h>
 #        include <sys/auxv.h>
 #    endif
 #endif
@@ -641,6 +646,14 @@ test_redirect(void)
     unsigned long missing_auxv = getauxval(AT_NULL);
     DR_ASSERT(missing_auxv == 0);
     DR_ASSERT(errno == ENOENT);
+
+    /* Test sched_getcpu redirection (i#8394). */
+    errno = EAGAIN;
+    int cpu = sched_getcpu();
+    DR_ASSERT(cpu >= 0);
+    DR_ASSERT(errno == EAGAIN);
+    long ncpus = sysconf(_SC_NPROCESSORS_CONF);
+    DR_ASSERT(ncpus <= 0 || cpu < ncpus);
 
     /* Test private libc page size matches host PAGE_SIZE (i#8377). */
     DR_ASSERT(sysconf(_SC_PAGESIZE) == (long)dr_page_size());

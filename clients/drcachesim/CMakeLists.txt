@@ -241,9 +241,10 @@ add_exported_library(drmemtrace_record_filter STATIC
   tools/filter/encodings2regdeps_filter.h
   tools/filter/func_id_filter.h
   tools/filter/modify_marker_value_filter.h
-  tools/filter/null_filter.h)
+  tools/filter/null_filter.h
+  tracer/raw2trace_shared.cpp)
 target_link_libraries(drmemtrace_record_filter drmemtrace_simulator
-  drmemtrace_schedule_file)
+  drmemtrace_schedule_file drcovlib_static)
 if (ZSTD_FOUND)
   target_link_libraries(drmemtrace_record_filter zstd)
 endif ()
@@ -574,6 +575,7 @@ macro(add_drmemtrace name type static_DR no_main)
     )
   if (HAS_V2P_TRACEFS)
     set(drmemtrace_srcs ${drmemtrace_srcs}
+      tracer/v2p_tracefs/v2p_check_kernel_support.cpp
       tracer/v2p_tracefs/v2p_tracker.cpp
       )
   endif ()
@@ -948,6 +950,18 @@ if (BUILD_TESTS)
       COMMAND tool.drcacheoff.raw2trace_unit_tests)
     set_tests_properties(tool.drcacheoff.raw2trace_unit_tests PROPERTIES TIMEOUT
       ${test_seconds})
+  endif ()
+
+  if (HAS_V2P_TRACEFS)
+    add_executable(tool.drcacheoff.v2p_check_kernel_support_unit_test
+      tests/v2p_check_kernel_support_unit_test.cpp
+      tracer/v2p_tracefs/v2p_check_kernel_support.cpp)
+    configure_DynamoRIO_standalone(tool.drcacheoff.v2p_check_kernel_support_unit_test)
+    target_link_libraries(tool.drcacheoff.v2p_check_kernel_support_unit_test test_helpers)
+    add_test(NAME tool.drcacheoff.v2p_check_kernel_support_unit_test
+             COMMAND tool.drcacheoff.v2p_check_kernel_support_unit_test)
+    set_tests_properties(tool.drcacheoff.v2p_check_kernel_support_unit_test PROPERTIES
+      TIMEOUT ${test_seconds})
   endif ()
 
   add_executable(tool.scheduler.unit_tests tests/scheduler_unit_tests.cpp)

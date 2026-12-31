@@ -89,6 +89,12 @@ public:
     /// Returns the name of the replacement policy.
     virtual std::string
     get_name() const = 0;
+    /// Returns the number of sets configured for this replacement policy.
+    int
+    get_num_sets() const
+    {
+        return num_sets_;
+    }
 
     virtual ~cache_replacement_policy_t() = default;
 

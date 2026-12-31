@@ -711,6 +711,18 @@ protected:
         return sched_type_t::STATUS_OK;
     }
 
+    // Called by next_record() on each record right before returning it, after all
+    // scheduling, input switching, and region-of-interest decisions, with the current
+    // input's lock held. The base implementation adjusts the filetype, timestamp,
+    // cpuid, tid, and pid and canonicalizes addresses, as the options and mode require.
+    // Overrides that want to augment records should call the base implementation first.
+    // unread_last_record() and start_speculation() with "queue_current_record" set
+    // re-queue the already-updated record, so this can be called again on the same
+    // record. Overrides should be idempotent if those features may be used. Records
+    // returned during speculation do not go through this.
+    virtual void
+    update_next_record(output_ordinal_t output, RecordType &record);
+
     ///
     ///////////////////////////////////////////////////////////////////////////
 
@@ -992,9 +1004,6 @@ protected:
     // Returns the number of fields that were modified.
     int
     record_type_canonicalize_addresses(RecordType &record);
-
-    void
-    update_next_record(output_ordinal_t output, RecordType &record);
 
     // Performs the actual injection of the kernel sequence.
     stream_status_t
