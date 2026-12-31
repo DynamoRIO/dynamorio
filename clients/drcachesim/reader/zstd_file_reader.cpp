@@ -134,6 +134,10 @@ record_file_reader_t<zstd_reader_t>::open_single_file(const std::string &path)
         delete file;
         return false;
     }
+    if (input_file_ != nullptr) {
+        delete input_file_->file;
+        input_file_->file = nullptr;
+    }
     VPRINT(this, 1, "Opened input file %s\n", path.c_str());
     input_file_ = std::unique_ptr<zstd_reader_t>(new zstd_reader_t(file));
     return true;
@@ -144,20 +148,8 @@ trace_entry_t *
 record_file_reader_t<zstd_reader_t>::read_next_entry()
 {
     trace_entry_t *entry = read_next_entry_common(input_file_.get(), &at_eof_);
-    if (entry == nullptr) {
-        if (!at_eof_) {
-            if (!input_file_->error_reported) {
-                // Surface a malformed or truncated frame as an invalid record so
-                // record_filter fails instead of treating it as a clean EOF.
-                input_file_->error_reported = true;
-                entry_copy_ = {};
-                entry_copy_.type = TRACE_TYPE_INVALID;
-                return &entry_copy_;
-            }
-            at_eof_ = true;
-        }
+    if (entry == nullptr)
         return nullptr;
-    }
     entry_copy_ = *entry;
     VPRINT(this, 4, "Read from file: type=%s (%d), size=%d, addr=%zu\n",
            trace_type_names[entry_copy_.type], entry_copy_.type, entry_copy_.size,

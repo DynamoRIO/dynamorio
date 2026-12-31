@@ -194,8 +194,10 @@ scheduler_impl_tmpl_t<memref_t, reader_t>::get_reader(const std::string &path,
 #endif
     // No snappy/zlib support, or didn't find a .sz/.zip file.
 #ifndef HAS_ZSTD
-    if (ends_with(path, ".zst"))
+    if (ends_with(path, ".zst")) {
+        error_string_ = "Rebuild with zstd support to open " + path;
         return nullptr;
+    }
 #endif
     return std::unique_ptr<reader_t>(new default_file_reader_t(path, verbosity));
 }
@@ -527,8 +529,10 @@ scheduler_impl_tmpl_t<trace_entry_t, record_reader_t>::get_reader(const std::str
             new zstd_record_file_reader_t(path, verbosity));
     }
 #else
-    if (ends_with(path, ".zst"))
+    if (ends_with(path, ".zst")) {
+        error_string_ = "Rebuild with zstd support to open " + path;
         return nullptr;
+    }
 #endif
 #ifdef HAS_ZIP
     if (ends_with(path, ".zip")) {
@@ -2211,7 +2215,12 @@ scheduler_impl_tmpl_t<RecordType, ReaderType>::open_reader(
     if (path.empty() || directory_iterator_t::is_directory(path))
         return sched_type_t::STATUS_ERROR_INVALID_PARAMETER;
     std::unique_ptr<ReaderType> reader = get_reader(path, verbosity_);
-    if (!reader || !reader->init()) {
+    if (!reader) {
+        if (error_string_.empty())
+            error_string_ = "Failed to open " + path;
+        return sched_type_t::STATUS_ERROR_FILE_OPEN_FAILED;
+    }
+    if (!reader->init()) {
         // Include a suggestion to check the open file limit.
         // We could call getrlimit to see if it's a likely culprit; we could
         // try to call setrlimit ourselves but that doesn't feel right.
