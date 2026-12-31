@@ -245,6 +245,9 @@ add_exported_library(drmemtrace_record_filter STATIC
   tracer/raw2trace_shared.cpp)
 target_link_libraries(drmemtrace_record_filter drmemtrace_simulator
   drmemtrace_schedule_file drcovlib_static)
+if (ZSTD_FOUND)
+  target_link_libraries(drmemtrace_record_filter zstd)
+endif ()
 configure_DynamoRIO_standalone(drmemtrace_record_filter)
 
 add_exported_library(directory_iterator STATIC common/directory_iterator.cpp)

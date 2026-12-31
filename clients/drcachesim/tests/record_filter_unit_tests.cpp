@@ -48,10 +48,17 @@
 #include "tools/filter/modify_marker_value_filter.h"
 #include "trace_entry.h"
 #include "zipfile_ostream.h"
+#ifdef HAS_ZSTD
+#    include "zstd_file_reader.h"
+#    include "zstd_istream.h"
+#    include "zstd_ostream.h"
+#endif
 
 #include <cstdint>
+#include <cstdio>
 #include <inttypes.h>
 #include <fstream>
+#include <iterator>
 #include <set>
 #include <sstream>
 #include <vector>
@@ -2080,6 +2087,212 @@ test_kernel_filter_except_syscalls()
     return true;
 }
 
+#ifdef HAS_ZSTD
+class core_sharded_record_analyzer_t : public record_analyzer_t {
+public:
+    core_sharded_record_analyzer_t(const std::string &path,
+                                   record_analysis_tool_t **tools)
+    {
+        num_tools_ = 1;
+        tools_ = tools;
+        worker_count_ = 1;
+        shard_type_ = SHARD_BY_CORE;
+        success_ = init_scheduler(
+            { path }, {}, {}, /*output_limit=*/0, /*verbosity=*/0,
+            sched_type_t::scheduler_options_t(sched_type_t::MAP_TO_ANY_OUTPUT,
+                                              sched_type_t::DEPENDENCY_IGNORE));
+    }
+};
+
+static std::vector<trace_entry_t>
+make_sample_zstd_entries()
+{
+    return {
+        { TRACE_TYPE_HEADER, 0, { 1 } },
+        { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_VERSION, { 2 } },
+        { TRACE_TYPE_MARKER,
+          TRACE_MARKER_TYPE_FILETYPE,
+          { OFFLINE_FILE_TYPE_ARCH_X86_64 | OFFLINE_FILE_TYPE_ENCODINGS } },
+        { TRACE_TYPE_THREAD, 0, { 5 } },
+        { TRACE_TYPE_PID, 0, { 5 } },
+        { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CACHE_LINE_SIZE, { 64 } },
+        { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_TIMESTAMP, { 100 } },
+        { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_CPU_ID, { 0 } },
+        { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_FUNC_ARG, { 0x41424344 } },
+        { TRACE_TYPE_ENCODING, 2, { 0x4321 } },
+        { TRACE_TYPE_INSTR, 2, { 0x1234 } },
+        { TRACE_TYPE_MARKER, TRACE_MARKER_TYPE_FUNC_RETVAL, { 0x45464748 } },
+        { TRACE_TYPE_THREAD_EXIT, 0, { 5 } },
+        { TRACE_TYPE_FOOTER, 0, { 0 } },
+    };
+}
+
+static bool
+compress_zstd_frame(const std::string &tmp_path, const char *data, size_t len,
+                    std::string &out_bytes)
+{
+    {
+        zstd_ostream_t out(tmp_path);
+        if (len > 0)
+            out.write(data, static_cast<std::streamsize>(len));
+        CHECK(out.good(), "Failed to write zstd frame");
+    }
+    {
+        std::ifstream in(tmp_path, std::ios::binary);
+        CHECK(in.good(), "Failed to open written zstd frame");
+        out_bytes.assign((std::istreambuf_iterator<char>(in)),
+                         std::istreambuf_iterator<char>());
+    }
+    std::remove(tmp_path.c_str());
+    CHECK(!out_bytes.empty(), "Written zstd frame is unexpectedly empty");
+    return true;
+}
+
+// Verifies that record_filter reads and writes .trace.zst traces.
+static bool
+test_zstd_type_filter()
+{
+    const std::string input_dir = op_tmp_output_dir.get_value() + DIRSEP + "zstd_input";
+    const std::string output_dir = op_tmp_output_dir.get_value() + DIRSEP + "zstd_output";
+    CHECK(local_create_dir(input_dir.c_str()), "Failed to create zstd input dir");
+    CHECK(local_create_dir(output_dir.c_str()), "Failed to create zstd output dir");
+
+    const std::string basename = "drmemtrace.test.0001.trace.zst";
+    const std::string input_path = input_dir + DIRSEP + basename;
+    const std::string output_path = output_dir + DIRSEP + basename;
+    std::remove(output_path.c_str());
+    const std::vector<trace_entry_t> entries = make_sample_zstd_entries();
+    const size_t raw_bytes = entries.size() * sizeof(entries[0]);
+    {
+        zstd_ostream_t out(input_path);
+        out.write(reinterpret_cast<const char *>(entries.data()),
+                  static_cast<std::streamsize>(raw_bytes));
+        CHECK(out.good(), "Failed to write zstd input trace");
+    }
+
+    {
+        std::vector<trace_marker_type_t> marker_types = {
+            TRACE_MARKER_TYPE_FUNC_ARG,
+            TRACE_MARKER_TYPE_FUNC_RETVAL,
+        };
+        std::vector<std::unique_ptr<record_filter_func_t>> filter_funcs;
+        filter_funcs.emplace_back(new dynamorio::drmemtrace::type_filter_t(
+            std::vector<trace_type_t>(), marker_types));
+        record_filter_t record_filter(output_dir, std::move(filter_funcs),
+                                      /*stop_timestamp=*/0, /*verbosity=*/0);
+        record_analysis_tool_t *tools[] = { &record_filter };
+        record_analyzer_t analyzer(input_dir, tools, 1);
+        CHECK(analyzer, "Failed to initialize record filter on zstd input");
+        CHECK(analyzer.run(), "Failed to run record filter on zstd input");
+        CHECK(analyzer.print_stats(), "Failed to print zstd record filter stats");
+    }
+
+    {
+        zstd_istream_t in(output_path);
+        trace_entry_t entry;
+        size_t output_records = 0;
+        while (in.read(reinterpret_cast<char *>(&entry), sizeof(entry))) {
+            CHECK(entry.type != TRACE_TYPE_MARKER ||
+                      (entry.size != TRACE_MARKER_TYPE_FUNC_ARG &&
+                       entry.size != TRACE_MARKER_TYPE_FUNC_RETVAL),
+                  "zstd output retained a filtered function marker");
+            ++output_records;
+        }
+        CHECK(in.eof() && in.gcount() == 0 && !in.has_error(),
+              "Failed while reading filtered zstd output");
+        CHECK(output_records == entries.size() - 2,
+              "Filtered zstd output has an unexpected record count");
+    }
+
+    // Missing file fails init cleanly.
+    zstd_record_file_reader_t missing(input_dir + DIRSEP + "missing.trace.zst");
+    CHECK(!missing.init(), "Opening a missing zstd file succeeded");
+
+    // Concatenated multi-frame .trace.zst round-trip.
+    const std::string concat_in = op_tmp_output_dir.get_value() + DIRSEP + "zstd_cat_in";
+    const std::string concat_out =
+        op_tmp_output_dir.get_value() + DIRSEP + "zstd_cat_out";
+    CHECK(local_create_dir(concat_in.c_str()), "Failed to create zstd concat input dir");
+    CHECK(local_create_dir(concat_out.c_str()),
+          "Failed to create zstd concat output dir");
+    const std::string concat_out_path = concat_out + DIRSEP + basename;
+    std::remove(concat_out_path.c_str());
+    const char *raw_entries = reinterpret_cast<const char *>(entries.data());
+    const size_t split = (entries.size() / 2) * sizeof(entries[0]);
+    std::string frame1, frame2;
+    if (!compress_zstd_frame(op_tmp_output_dir.get_value() + DIRSEP + "tmp_f1.zst",
+                             raw_entries, split, frame1) ||
+        !compress_zstd_frame(op_tmp_output_dir.get_value() + DIRSEP + "tmp_f2.zst",
+                             raw_entries + split, raw_bytes - split, frame2))
+        return false;
+    {
+        std::ofstream f(concat_in + DIRSEP + basename, std::ios::binary);
+        const std::string combined = frame1 + frame2;
+        f.write(combined.data(), static_cast<std::streamsize>(combined.size()));
+        CHECK(f.good(), "Failed to write concatenated zstd trace");
+    }
+    {
+        std::vector<std::unique_ptr<record_filter_func_t>> no_filters;
+        record_filter_t rf(concat_out, std::move(no_filters), /*stop_timestamp=*/0,
+                           /*verbosity=*/0);
+        record_analysis_tool_t *tools[] = { &rf };
+        record_analyzer_t analyzer(concat_in, tools, 1);
+        CHECK(!!analyzer && analyzer.run(), "Concatenated zstd record filter failed");
+    }
+    {
+        zstd_istream_t verify_in(concat_out_path);
+        trace_entry_t rec = {}, last = {};
+        size_t count = 0;
+        size_t instr_count = 0;
+        while (verify_in.read(reinterpret_cast<char *>(&rec), sizeof(rec))) {
+            if (rec.type == TRACE_TYPE_INSTR && rec.addr == 0x1234)
+                ++instr_count;
+            last = rec;
+            ++count;
+        }
+        CHECK(verify_in.eof() && verify_in.gcount() == 0 && !verify_in.has_error() &&
+                  count == entries.size() && instr_count == 1 &&
+                  last.type == TRACE_TYPE_FOOTER,
+              "Concatenated zstd trace lost or corrupted records");
+    }
+
+    // Core-sharded .trace.zst round-trip.
+    const std::string core_out = op_tmp_output_dir.get_value() + DIRSEP + "zstd_core_out";
+    CHECK(local_create_dir(core_out.c_str()), "Failed to create zstd core output dir");
+    const std::string core_out_path =
+        core_out + DIRSEP + "drmemtrace.core.000000.trace.zst";
+    std::remove(core_out_path.c_str());
+    {
+        std::vector<std::unique_ptr<record_filter_func_t>> no_filters;
+        record_filter_t rf(core_out, std::move(no_filters), /*stop_timestamp=*/0,
+                           /*verbosity=*/0);
+        record_analysis_tool_t *tools[] = { &rf };
+        core_sharded_record_analyzer_t analyzer(input_dir, tools);
+        CHECK(!!analyzer && analyzer.run(), "Core-sharded zstd record filter failed");
+    }
+    {
+        zstd_istream_t core_in(core_out_path);
+        CHECK(core_in.good(), "Core-sharded filter did not write .trace.zst");
+        trace_entry_t rec = {}, last = {};
+        size_t count = 0;
+        size_t instr_count = 0;
+        while (core_in.read(reinterpret_cast<char *>(&rec), sizeof(rec))) {
+            if (rec.type == TRACE_TYPE_INSTR && rec.addr == 0x1234)
+                ++instr_count;
+            last = rec;
+            ++count;
+        }
+        CHECK(core_in.eof() && core_in.gcount() == 0 && !core_in.has_error() &&
+                  count >= entries.size() && instr_count == 1 &&
+                  last.type == TRACE_TYPE_FOOTER,
+              "Core-sharded zstd output was truncated or missing payload records");
+    }
+
+    fprintf(stderr, "test_zstd_type_filter passed\n");
+    return true;
+}
+#endif
+
 static bool
 test_v2p()
 {
@@ -2790,6 +3003,10 @@ test_main(int argc, const char *argv[])
         !test_func_id_filter() || !test_modify_marker_value_filter() ||
         !test_kernel_filter() || !test_kernel_filter_except_syscalls() || !test_v2p())
         return 1;
+#ifdef HAS_ZSTD
+    if (!test_zstd_type_filter())
+        return 1;
+#endif
     fprintf(stderr, "All done!\n");
     dr_standalone_exit();
     return 0;

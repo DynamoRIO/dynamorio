@@ -48,6 +48,9 @@
 #ifdef HAS_ZLIB
 #    include "gzip_ostream.h"
 #endif
+#ifdef HAS_ZSTD
+#    include "zstd_ostream.h"
+#endif
 #ifdef HAS_ZIP
 #    include "zipfile_ostream.h"
 #endif
@@ -320,6 +323,20 @@ record_filter_t::get_writer(per_shard_t *per_shard, memtrace_stream_t *shard_str
 {
     if (per_shard->output_path.empty())
         return "Error: output_path is empty";
+#ifdef HAS_ZSTD
+    if (ends_with(per_shard->output_path, ".zst")) {
+        VPRINT(this, 3, "Using the zstd writer for %s\n", per_shard->output_path.c_str());
+        per_shard->file_writer =
+            std::unique_ptr<std::ostream>(new zstd_ostream_t(per_shard->output_path));
+        if (!*per_shard->file_writer)
+            return "Failed to open zstd output file " + per_shard->output_path;
+        per_shard->writer = per_shard->file_writer.get();
+        return "";
+    }
+#else
+    if (ends_with(per_shard->output_path, ".zst"))
+        return "zstd output is not supported in this build";
+#endif
 #ifdef HAS_ZLIB
     if (ends_with(per_shard->output_path, ".gz")) {
         VPRINT(this, 3, "Using the gzip writer for %s\n", per_shard->output_path.c_str());
