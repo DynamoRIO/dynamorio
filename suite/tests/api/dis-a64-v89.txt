@@ -1,0 +1,64 @@
+# **********************************************************
+# Copyright (c) 2026 Google, Inc.  All rights reserved.
+# **********************************************************
+
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions are met:
+#
+# * Redistributions of source code must retain the above copyright notice,
+#   this list of conditions and the following disclaimer.
+#
+# * Redistributions in binary form must reproduce the above copyright notice,
+#   this list of conditions and the following disclaimer in the documentation
+#   and/or other materials provided with the distribution.
+#
+# * Neither the name of Google, Inc. nor the names of its contributors may be
+#   used to endorse or promote products derived from this software without
+#   specific prior written permission.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+# AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+# IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+# ARE DISCLAIMED. IN NO EVENT SHALL GOOGLE, INC. OR CONTRIBUTORS BE LIABLE
+# FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+# DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+# SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+# CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+# LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+# OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
+# DAMAGE.
+
+# Test data for DynamoRIO's AArch64 v8.9 (FEAT_CSSC) encoder, decoder and disassembler.
+
+# Tests:
+# ABS <Wd|Xd>, <Wn|Xn>
+5ac02024 : abs w4, w1                      : abs    %w1 -> %w4
+dac02024 : abs x4, x1                      : abs    %x1 -> %x4
+
+# CNT <Wd|Xd>, <Wn|Xn>
+5ac01c24 : cnt w4, w1                      : cnt    %w1 -> %w4
+dac01c24 : cnt x4, x1                      : cnt    %x1 -> %x4
+
+# CTZ <Wd|Xd>, <Wn|Xn>
+5ac01824 : ctz w4, w1                      : ctz    %w1 -> %w4
+dac01824 : ctz x4, x1                      : ctz    %x1 -> %x4
+
+# SMAX / UMAX / SMIN / UMIN (register)
+1ac26024 : smax w4, w1, w2                 : smax   %w1 %w2 -> %w4
+9ac26024 : smax x4, x1, x2                 : smax   %x1 %x2 -> %x4
+1ac26424 : umax w4, w1, w2                 : umax   %w1 %w2 -> %w4
+9ac26424 : umax x4, x1, x2                 : umax   %x1 %x2 -> %x4
+1ac26824 : smin w4, w1, w2                 : smin   %w1 %w2 -> %w4
+9ac26824 : smin x4, x1, x2                 : smin   %x1 %x2 -> %x4
+1ac26c24 : umin w4, w1, w2                 : umin   %w1 %w2 -> %w4
+9ac26c24 : umin x4, x1, x2                 : umin   %x1 %x2 -> %x4
+
+# SMAX / UMAX / SMIN / UMIN (immediate)
+11c3fc24 : smax w4, w1, #-1                : smax   %w1 $0xff -> %w4
+91c3fc24 : smax x4, x1, #-1                : smax   %x1 $0xff -> %x4
+11c72024 : umax w4, w1, #200               : umax   %w1 $0xc8 -> %w4
+91c72024 : umax x4, x1, #200               : umax   %x1 $0xc8 -> %x4
+11ca0024 : smin w4, w1, #-128              : smin   %w1 $0x80 -> %w4
+91ca0024 : smin x4, x1, #-128              : smin   %x1 $0x80 -> %x4
+11cc1424 : umin w4, w1, #5                 : umin   %w1 $0x05 -> %w4
+91cc1424 : umin x4, x1, #5                 : umin   %x1 $0x05 -> %x4

@@ -6512,7 +6512,7 @@ dr_insert_cbr_instrumentation_help(void *drcontext, instrlist_t *ilist, instr_t 
                 INSTR_CREATE_eor(dcontext, dir_same_width_op, OPND_CREATE_INT(1));
             MINSERT(ilist, instr, eor);
         }
-    } else if (opc == OP_bcond) {
+    } else if (opc == OP_bcond || opc == OP_bccond) {
         /* Use dir register to compute direction. */
         dir = SCRATCH_REG0;
         /* Save old value of dir register to SPILL_SLOT_1. */
@@ -6573,7 +6573,7 @@ dr_insert_cbr_instrumentation_help(void *drcontext, instrlist_t *ilist, instr_t 
         dr_restore_reg(dcontext, ilist, instr, flags, SPILL_SLOT_2);
         /* Restore old value of dir register. */
         dr_restore_reg(dcontext, ilist, instr, dir, SPILL_SLOT_1);
-    } else if (opc == OP_bcond || opc == OP_tbnz || opc == OP_tbz) {
+    } else if (opc == OP_bcond || opc == OP_bccond || opc == OP_tbnz || opc == OP_tbz) {
         /* Restore old value of dir register. */
         dr_restore_reg(dcontext, ilist, instr, dir, SPILL_SLOT_1);
     } else {

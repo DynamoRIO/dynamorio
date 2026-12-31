@@ -586,6 +586,13 @@
  */
 #define INSTR_CREATE_bcond(dc, pc) instr_create_0dst_1src((dc), OP_bcond, (pc))
 /**
+ * This macro creates an #instr_t for a hinted conditional branch instruction
+ * (BC.cond). The condition can be set using INSTR_PRED macro.
+ * \param dc The void * dcontext used to allocate memory for the #instr_t.
+ * \param pc The opnd_t target operand containing the program counter to jump to.
+ */
+#define INSTR_CREATE_bccond(dc, pc) instr_create_0dst_1src((dc), OP_bccond, (pc))
+/**
  * This macro creates an #instr_t for a BL (branch and link) instruction.
  * \param dc The void * dcontext used to allocate memory for the #instr_t.
  * \param pc The opnd_t target operand containing the program counter to jump to.

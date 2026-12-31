@@ -3756,6 +3756,34 @@ encode_opnd_z_imm13_bhsd_0(uint enc, int opcode, byte *pc, opnd_t opnd, OUT uint
                                enc_out);
 }
 
+/* simm8_10: signed 8-bit immediate at bit 10 */
+
+static inline bool
+decode_opnd_simm8_10(uint enc, int opcode, byte *pc, OUT opnd_t *opnd)
+{
+    return decode_opnd_int(10, 8, true /*signed*/, 0, OPSZ_1, 0, enc, opnd);
+}
+
+static inline bool
+encode_opnd_simm8_10(uint enc, int opcode, byte *pc, opnd_t opnd, OUT uint *enc_out)
+{
+    return encode_opnd_int(10, 8, true /*signed*/, 0, 0, opnd, enc_out);
+}
+
+/* uimm8_10: unsigned 8-bit immediate at bit 10 */
+
+static inline bool
+decode_opnd_uimm8_10(uint enc, int opcode, byte *pc, OUT opnd_t *opnd)
+{
+    return decode_opnd_int(10, 8, false /*signed*/, 0, OPSZ_1, 0, enc, opnd);
+}
+
+static inline bool
+encode_opnd_uimm8_10(uint enc, int opcode, byte *pc, opnd_t opnd, OUT uint *enc_out)
+{
+    return encode_opnd_int(10, 8, false /*signed*/, 0, 0, opnd, enc_out);
+}
+
 /* imm13_const: Const value within an 13 bit immediate from 5-17 */
 static inline bool
 decode_opnd_imm13_const(uint enc, int opcode, byte *pc, OUT opnd_t *opnd)
@@ -9726,6 +9754,8 @@ decode_category(uint encoding, instr_t *instr)
 #include "isa_features.h"
 #include "decode_gen_sve2.h"
 #include "decode_gen_sve.h"
+#include "decode_gen_v89.h"
+#include "decode_gen_v88.h"
 #include "decode_gen_v87.h"
 #include "decode_gen_v85.h"
 #include "decode_gen_v84.h"
@@ -9735,6 +9765,8 @@ decode_category(uint encoding, instr_t *instr)
 #include "decode_gen_v80.h"
 #include "encode_gen_sve2.h"
 #include "encode_gen_sve.h"
+#include "encode_gen_v89.h"
+#include "encode_gen_v88.h"
 #include "encode_gen_v87.h"
 #include "encode_gen_v85.h"
 #include "encode_gen_v84.h"
@@ -9744,6 +9776,8 @@ decode_category(uint encoding, instr_t *instr)
 #include "encode_gen_v80.h"
 #include "isa_feature_gen_sve2.h"
 #include "isa_feature_gen_sve.h"
+#include "isa_feature_gen_v89.h"
+#include "isa_feature_gen_v88.h"
 #include "isa_feature_gen_v87.h"
 #include "isa_feature_gen_v85.h"
 #include "isa_feature_gen_v84.h"
